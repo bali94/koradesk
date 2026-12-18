@@ -302,6 +302,40 @@ function getLetterMeta(letter: any) {
   };
 }
 
+function parseBulletItem(rawLine: string): { lead: string | null; rest: string } {
+  const clean = String(rawLine || '')
+    .trim()
+    .replace(/^[•\-\*▪◦–—]+\s*/, '')
+    .trim();
+  const colonIdx = clean.indexOf(':');
+  if (colonIdx > 1 && colonIdx <= 70) {
+    const lead = clean.slice(0, colonIdx).trim();
+    const rest = clean.slice(colonIdx + 1).trim();
+    if (lead && rest) return { lead, rest };
+  }
+  return { lead: null, rest: clean };
+}
+
+function buildDocxBulletList(rawText: string): Paragraph[] {
+  return String(rawText || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const { lead, rest } = parseBulletItem(l);
+      return new Paragraph({
+        bullet: { level: 0 },
+        spacing: { after: 80 },
+        children: lead
+          ? [
+              new TextRun({ text: `${lead} : `, bold: true, size: 20 }),
+              new TextRun({ text: rest, size: 20 }),
+            ]
+          : [new TextRun({ text: rest, size: 20 })],
+      });
+    });
+}
+
 /* =====================================================================
  * 1. EXPORT WORD (.DOCX) — FIDÈLE AU MODÈLE DE LETTRE DE MISSION
  * ===================================================================== */
@@ -735,16 +769,7 @@ export async function buildMissionLetterDocx(
                     }),
                   ],
                 }),
-                ...String(letter.specificities)
-                  .split('\n')
-                  .filter((l: string) => l.trim())
-                  .map(
-                    (l: string) =>
-                      new Paragraph({
-                        spacing: { after: 80 },
-                        children: [new TextRun({ text: l.trim(), size: 20 })],
-                      }),
-                  ),
+                ...buildDocxBulletList(String(letter.specificities)),
               ]
             : []),
           ...(letter.internal_controls
@@ -769,16 +794,7 @@ export async function buildMissionLetterDocx(
                     }),
                   ],
                 }),
-                ...String(letter.internal_controls)
-                  .split('\n')
-                  .filter((l: string) => l.trim())
-                  .map(
-                    (l: string) =>
-                      new Paragraph({
-                        spacing: { after: 80 },
-                        children: [new TextRun({ text: l.trim(), size: 20 })],
-                      }),
-                  ),
+                ...buildDocxBulletList(String(letter.internal_controls)),
                 new Paragraph({
                   spacing: { before: 60, after: 100 },
                   children: [
@@ -1369,6 +1385,40 @@ export async function buildMissionLetterPdf(
       doc.text(pdfSafe(`  -  ${m.label}`), { indent: 8, lineGap: 2 });
     }
 
+    const drawPdfBulletList = (rawText: string) => {
+      const items = String(rawText || '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      for (const raw of items) {
+        const { lead, rest } = parseBulletItem(raw);
+        ensureSpace(24);
+        const startY = doc.y;
+        doc.save().circle(60, startY + 5, 1.8).fill(darkColor).restore();
+        doc.fillColor(darkColor).fontSize(9.8);
+        if (lead) {
+          doc
+            .font('Helvetica-Bold')
+            .text(pdfSafe(`${lead} : `), 70, startY, {
+              width: contentWidth - 20,
+              align: 'justify',
+              lineGap: 2,
+              continued: true,
+            })
+            .font('Helvetica')
+            .text(pdfSafe(rest), { align: 'justify', lineGap: 2 });
+        } else {
+          doc.font('Helvetica').text(pdfSafe(rest), 70, startY, {
+            width: contentWidth - 20,
+            align: 'justify',
+            lineGap: 2,
+          });
+        }
+        doc.x = 50;
+        doc.moveDown(0.3);
+      }
+    };
+
     if (letter.specificities) {
       ensureSpace(44);
       doc
@@ -1376,7 +1426,7 @@ export async function buildMissionLetterPdf(
         .fillColor(brandColor)
         .font('Helvetica-Bold')
         .fontSize(10.5)
-        .text('Spécificités sectorielles');
+        .text('Spécificités sectorielles', 50, doc.y, { width: contentWidth });
       doc
         .moveDown(0.25)
         .fillColor(darkColor)
@@ -1386,13 +1436,12 @@ export async function buildMissionLetterPdf(
           pdfSafe(
             "Au regard de la spécificité de votre secteur d'activité, nous mettrons un accent particulier sur les aspects suivants :",
           ),
+          50,
+          doc.y,
+          { width: contentWidth },
         );
-      doc.moveDown(0.25);
-      for (const line of String(letter.specificities).split('\n').filter((l) => l.trim())) {
-        ensureSpace(18);
-        doc.text(pdfSafe(line.trim()), { align: 'justify', lineGap: 2 });
-        doc.moveDown(0.2);
-      }
+      doc.moveDown(0.3);
+      drawPdfBulletList(String(letter.specificities));
     }
 
     if (letter.internal_controls) {
@@ -1402,7 +1451,9 @@ export async function buildMissionLetterPdf(
         .fillColor(brandColor)
         .font('Helvetica-Bold')
         .fontSize(10.5)
-        .text(pdfSafe(`Obligations de contrôle interne et responsabilité de ${meta.clientName}`));
+        .text(pdfSafe(`Obligations de contrôle interne et responsabilité de ${meta.clientName}`), 50, doc.y, {
+          width: contentWidth,
+        });
       doc
         .moveDown(0.25)
         .fillColor(darkColor)
@@ -1412,13 +1463,12 @@ export async function buildMissionLetterPdf(
           pdfSafe(
             `Face au risque fiscal élevé en Côte d'Ivoire et notamment dans le secteur, il est impératif que ${meta.clientName} s'assure de disposer des pièces justificatives suivantes :`,
           ),
+          50,
+          doc.y,
+          { width: contentWidth },
         );
-      doc.moveDown(0.25);
-      for (const line of String(letter.internal_controls).split('\n').filter((l) => l.trim())) {
-        ensureSpace(18);
-        doc.text(pdfSafe(line.trim()), { align: 'justify', lineGap: 2 });
-        doc.moveDown(0.2);
-      }
+      doc.moveDown(0.3);
+      drawPdfBulletList(String(letter.internal_controls));
       doc
         .moveDown(0.2)
         .font('Helvetica-Oblique')
@@ -1427,6 +1477,9 @@ export async function buildMissionLetterPdf(
           pdfSafe(
             'Le cabinet se décharge de toute réintégration fiscale si ces pièces font défaut ou ne sont pas conformes aux dispositions.',
           ),
+          50,
+          doc.y,
+          { width: contentWidth },
         );
     }
 

@@ -250,14 +250,82 @@
               <span>VOTRE ENTREPRISE (présentation)</span>
               <textarea rows="3" [value]="draftActivityDesc" (input)="draftActivityDesc = $any($event.target).value" placeholder="Ex: Filiale du groupe..., créée en..., activités principales..."></textarea>
             </label>
-            <label class="full-width">
-              <span>Spécificités sectorielles (optionnel, éditable)</span>
-              <textarea rows="4" [value]="draftSpecificities" (input)="draftSpecificities = $any($event.target).value"></textarea>
-            </label>
-            <label class="full-width">
-              <span>Obligations de contrôle interne et pièces justificatives (optionnel, éditable)</span>
-              <textarea rows="4" [value]="draftControls" (input)="draftControls = $any($event.target).value"></textarea>
-            </label>
+            <div class="full-width" style="margin-top: 4px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <span style="font-size: 13px; font-weight: 600;">
+                  Spécificités sectorielles (liste à puces Word &amp; PDF)
+                </span>
+                <button type="button" class="btn small outline" (click)="addSpecificity()">
+                  + Ajouter un point
+                </button>
+              </div>
+              <div class="muted" style="font-size: 11.5px; margin-bottom: 8px;">
+                Astuce : saisissez <code>Titre : description</code> pour mettre automatiquement le titre en gras dans Word &amp; PDF (appuyez sur Entrée pour ajouter une puce).
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                @for (item of draftSpecificitiesList; track $index) {
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <input
+                      type="text"
+                      style="flex: 1; padding: 6px 10px; font-size: 13px; height: 34px;"
+                      [value]="item"
+                      (input)="updateSpecificity($index, $any($event.target).value)"
+                      (keydown)="onBulletKeydown($event, 'spec', $index)"
+                      placeholder="Ex: Traitement des purges : Inscription à l’actif sur la base des conventions signées…"
+                    />
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      title="Retirer cette ligne"
+                      (click)="removeSpecificity($index)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                } @empty {
+                  <div class="muted" style="font-size: 12.5px; font-style: italic;">
+                    Aucune spécificité ajoutée (section masquée dans le document).
+                  </div>
+                }
+              </div>
+            </div>
+
+            <div class="full-width" style="margin-top: 8px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
+                <span style="font-size: 13px; font-weight: 600;">
+                  Obligations de contrôle interne et pièces justificatives (liste à puces Word &amp; PDF)
+                </span>
+                <button type="button" class="btn small outline" (click)="addControl()">
+                  + Ajouter une obligation
+                </button>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px;">
+                @for (item of draftControlsList; track $index) {
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <input
+                      type="text"
+                      style="flex: 1; padding: 6px 10px; font-size: 13px; height: 34px;"
+                      [value]="item"
+                      (input)="updateControl($index, $any($event.target).value)"
+                      (keydown)="onBulletKeydown($event, 'ctrl', $index)"
+                      placeholder="Ex: Conventions d’aménagement originales signées et enregistrées…"
+                    />
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      title="Retirer cette ligne"
+                      (click)="removeControl($index)"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                } @empty {
+                  <div class="muted" style="font-size: 12.5px; font-style: italic;">
+                    Aucune obligation ajoutée (section masquée dans le document).
+                  </div>
+                }
+              </div>
+            </div>
           </div>
 
           <h4 style="margin-top: 18px;">2. Missions &amp; Honoraires (FCFA)</h4>
@@ -474,7 +542,7 @@
     <div class="card website-form-card">
       <h3>Import Massif de Factures Normalisées FNE (DGI Côte d’Ivoire)</h3>
       <p class="section-desc">
-        Sélectionnez 1 à 100 PDFs FNE d’un coup : extraction instantanée, détection automatique Achat/Vente par NCC, ventilation TVA 18 % / Exo 0 %, alerte immobilisations (24x), contrôle des doublons et export SYSCOHADA / Sage 100.
+        Sélectionnez 1 à 5 000 PDFs FNE d’un coup (découpage automatique en paquets de 50 dans un même lot) : extraction rapide, détection Achat/Vente par NCC, ventilation TVA 18 % / Exo 0 %, alerte immobilisations (24x), contrôle des doublons et export Sage Ligne 100 v7.
       </p>
 
       <form class="new-post-form" (submit)="importFne($event, fneFileInput)">
@@ -488,7 +556,7 @@
             <input [value]="fneDossierNcc" (input)="fneDossierNcc = $any($event.target).value" placeholder="Ex: 0601425B" />
           </label>
           <div class="full-width media-upload-field">
-            <span class="upload-field-title">Fichiers PDF FNE (glissez-déposez ou cliquez — jusqu’à 100 PDFs)</span>
+            <span class="upload-field-title">Fichiers PDF FNE (glissez-déposez ou cliquez — jusqu’à 5 000 PDFs par lot)</span>
             <div
               class="post-media-dropzone dropzone-interactive"
               [class.dropzone-active]="fneDragOver"
@@ -499,8 +567,8 @@
             >
               <div class="dropzone-center">
                 <span style="font-size: 26px;">📄</span>
-                <strong>Glissez-déposez vos factures PDF FNE ici</strong>
-                <span class="field-hint">ou cliquez pour parcourir votre ordinateur (sélection multiple autorisée)</span>
+                <strong>Glissez-déposez vos factures PDF FNE ici (300, 1 000 ou 5 000 PDFs)</strong>
+                <span class="field-hint">ou cliquez pour parcourir · Envoi automatique par paquets de 50 sans blocage</span>
               </div>
               <input #fneFileInput type="file" multiple accept="application/pdf" (change)="onFneFilesSelected($event)" hidden />
             </div>
@@ -508,17 +576,17 @@
               <div class="dropped-files-box">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
                   <strong>{{ selectedFneFiles.length }} fichier(s) PDF prêt(s) à extraire</strong>
-                  <button type="button" class="admin-btn-action danger" (click)="clearFneFiles(fneFileInput)">✕ Tout retirer</button>
+                  <button type="button" class="admin-btn-action danger" [disabled]="fneImporting" (click)="clearFneFiles(fneFileInput)">✕ Tout retirer</button>
                 </div>
                 <div class="dropped-files-chips">
-                  @for (f of selectedFneFiles.slice(0, 12); track f.name + f.size; let i = $index) {
+                  @for (f of visibleFneChips; track f.name + f.size; let i = $index) {
                     <span class="dropped-file-chip">
                       📄 {{ f.name }}
-                      <button type="button" (click)="removeFneFile(i)" title="Retirer">×</button>
+                      <button type="button" [disabled]="fneImporting" (click)="removeFneFile(i)" title="Retirer">×</button>
                     </span>
                   }
-                  @if (selectedFneFiles.length > 12) {
-                    <span class="dropped-file-chip muted">+ {{ selectedFneFiles.length - 12 }} autre(s)…</span>
+                  @if (selectedFneFiles.length > visibleFneChips.length) {
+                    <span class="dropped-file-chip muted">+ {{ selectedFneFiles.length - visibleFneChips.length }} autre(s) PDF…</span>
                   }
                 </div>
               </div>
@@ -527,9 +595,33 @@
         </div>
         <div class="form-actions" style="margin-top: 14px;">
           <button type="submit" class="btn dark" [disabled]="busy || !selectedFneFiles.length">
-            {{ busy ? 'Extraction en cours…' : '⚡ Extraire & Générer les écritures SYSCOHADA' }}
+            @if (fneImporting) {
+              <span class="kora-spinner-sm"></span>
+              Extraction en cours ({{ fneImportProcessed }} / {{ fneImportTotal }})…
+            } @else {
+              ⚡ Extraire &amp; Générer les écritures SYSCOHADA
+            }
           </button>
         </div>
+
+        @if (fneImporting) {
+          <div class="upload-progress-card">
+            <div class="upload-progress-head">
+              <span class="kora-spinner"></span>
+              <div style="flex: 1;">
+                <strong>
+                  Analyse des factures FNE en cours — {{ fneImportPercent }} %
+                </strong>
+                <div class="muted" style="font-size: 12px;">
+                  Paquet {{ fneImportChunk }} / {{ fneImportChunksTotal }} · {{ fneImportProcessed }} / {{ fneImportTotal }} facture(s) traitée(s) · Ne fermez pas cette page.
+                </div>
+              </div>
+            </div>
+            <div class="upload-progress-track">
+              <div class="upload-progress-fill" [style.width.%]="fneImportPercent || 6"></div>
+            </div>
+          </div>
+        }
       </form>
 
       <h4>Lots FNE importés ({{ fneBatchesTotal }})</h4>
@@ -721,9 +813,31 @@
         </div>
         <div class="form-actions" style="margin-top: 14px;">
           <button type="submit" class="btn dark" [disabled]="busy || !selectedBankFile">
-            {{ busy ? 'Analyse en cours…' : '🏦 Analyser le relevé bancaire' }}
+            @if (bankImporting) {
+              <span class="kora-spinner-sm"></span>
+              Analyse du relevé en cours…
+            } @else {
+              🏦 Analyser le relevé bancaire
+            }
           </button>
         </div>
+
+        @if (bankImporting) {
+          <div class="upload-progress-card">
+            <div class="upload-progress-head">
+              <span class="kora-spinner"></span>
+              <div>
+                <strong>Envoi et analyse du relevé bancaire en cours…</strong>
+                <div class="muted" style="font-size: 12px;">
+                  Contrôle des pages manquantes, extraction des opérations, frais &amp; chèques…
+                </div>
+              </div>
+            </div>
+            <div class="upload-progress-track">
+              <div class="upload-progress-indeterminate"></div>
+            </div>
+          </div>
+        }
       </form>
 
       <h4>Relevés analysés ({{ bankTotal }})</h4>
@@ -794,7 +908,13 @@
                 (dragleave)="onReconcileDragLeave($event)"
                 (drop)="onReconcileDrop($event)"
               >
-                <span>{{ reconciling ? 'Rapprochement…' : '🔄 Déposer / Choisir Grand-Livre 521 (CSV)' }}</span>
+                <span>
+                  @if (reconciling) {
+                    <span class="kora-spinner-sm"></span> Rapprochement en cours…
+                  } @else {
+                    🔄 Déposer / Choisir Grand-Livre 521 (CSV)
+                  }
+                </span>
                 <input type="file" accept=".csv,text/csv" (change)="reconcileWithLedger($event)" hidden />
               </label>
               <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'csv')">📥 Export CSV</button>

@@ -655,34 +655,54 @@ export class AccountingService {
     const orgId = req.context.organisationId;
     const dossierName = optText(body?.dossier_name, 140) || 'Dossier Client FNE';
     const dossierNcc = normalizeNcc(body?.dossier_ncc);
+    const existingBatchId = body?.batch_id ? id(String(body.batch_id)) : null;
 
-    // Fetch existing FNE numbers in this organisation for duplicate detection
-    const existingRes = await this.db.query(
-      "SELECT invoice_number FROM accounting_fne_invoices WHERE organisation_id=$1 AND invoice_number <> ''",
-      [orgId],
-    );
-    const seenNumbers = new Set<string>(existingRes.rows.map((r: any) => String(r.invoice_number)));
-
-    const parsedList = [];
-    for (const file of files) {
-      if (!file?.buffer?.length) continue;
-      const filename = String(file.originalname || 'facture.pdf').slice(0, 180);
-      let rawText = '';
-      try {
-        const pdfData = await pdfParse(file.buffer);
-        rawText = pdfData?.text || '';
-      } catch {
-        rawText = '';
-      }
-      const parsed = parseFneInvoiceText(rawText, filename, dossierNcc);
-      const isDuplicate = Boolean(parsed.invoice_number && seenNumbers.has(parsed.invoice_number));
-      if (parsed.invoice_number) seenNumbers.add(parsed.invoice_number);
-      parsedList.push({ ...parsed, is_duplicate: isDuplicate });
+    // Parse PDFs in parallel batches of 8 for fast throughput on 300+ invoice uploads
+    const validFiles = files.filter((f) => f?.buffer?.length);
+    const rawParsed: any[] = [];
+    const CONCURRENCY = 8;
+    for (let i = 0; i < validFiles.length; i += CONCURRENCY) {
+      const slice = validFiles.slice(i, i + CONCURRENCY);
+      const chunkResults = await Promise.all(
+        slice.map(async (file) => {
+          const filename = String(file.originalname || 'facture.pdf').slice(0, 180);
+          let rawText = '';
+          try {
+            const pdfData = await pdfParse(file.buffer);
+            rawText = pdfData?.text || '';
+          } catch {
+            rawText = '';
+          }
+          return parseFneInvoiceText(rawText, filename, dossierNcc);
+        }),
+      );
+      rawParsed.push(...chunkResults);
     }
 
-    if (!parsedList.length) {
+    if (!rawParsed.length) {
       throw new BadRequestException('Aucun fichier PDF exploitable reçu.');
     }
+
+    // Indexed duplicate lookup ONLY for the invoice numbers in this chunk (O(1) even with 500k rows)
+    const candidateNumbers = Array.from(
+      new Set(rawParsed.map((p) => p.invoice_number).filter(Boolean)),
+    );
+    const seenNumbers = new Set<string>();
+    if (candidateNumbers.length) {
+      const existingRes = await this.db.query(
+        'SELECT invoice_number FROM accounting_fne_invoices WHERE organisation_id=$1 AND invoice_number = ANY($2::text[])',
+        [orgId, candidateNumbers],
+      );
+      for (const r of existingRes.rows) {
+        if (r.invoice_number) seenNumbers.add(String(r.invoice_number));
+      }
+    }
+
+    const parsedList = rawParsed.map((parsed) => {
+      const isDuplicate = Boolean(parsed.invoice_number && seenNumbers.has(parsed.invoice_number));
+      if (parsed.invoice_number) seenNumbers.add(parsed.invoice_number);
+      return { ...parsed, is_duplicate: isDuplicate };
+    });
 
     const totalHt = parsedList.reduce((s, x) => s + (x.is_duplicate ? 0 : x.total_ht), 0);
     const totalTva = parsedList.reduce((s, x) => s + (x.is_duplicate ? 0 : x.total_tva), 0);
@@ -693,76 +713,98 @@ export class AccountingService {
     const client = await this.db.connect();
     try {
       await client.query('BEGIN');
-      const batch = (
-        await client.query(
-          `INSERT INTO accounting_fne_batches (
-             organisation_id, dossier_name, dossier_ncc, invoice_count,
-             total_ht, total_tva, total_ttc, duplicates_count, alerts_count, created_by
-           )
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      let batch: any;
+      if (existingBatchId) {
+        const upd = await client.query(
+          `UPDATE accounting_fne_batches
+           SET invoice_count = invoice_count + $3,
+               total_ht = total_ht + $4,
+               total_tva = total_tva + $5,
+               total_ttc = total_ttc + $6,
+               duplicates_count = duplicates_count + $7,
+               alerts_count = alerts_count + $8
+           WHERE id = $1 AND organisation_id = $2
            RETURNING *`,
           [
+            existingBatchId,
             orgId,
-            dossierName,
-            dossierNcc,
             parsedList.length,
             totalHt,
             totalTva,
             totalTtc,
             duplicatesCount,
             alertsCount,
-            req.context.userId,
           ],
-        )
-      ).rows[0];
-
-      const savedInvoices = [];
-      for (const inv of parsedList) {
-        const row = (
+        );
+        if (!upd.rowCount) throw new NotFoundException('Lot FNE introuvable');
+        batch = upd.rows[0];
+      } else {
+        batch = (
           await client.query(
-            `INSERT INTO accounting_fne_invoices (
-               organisation_id, batch_id, filename, invoice_number, invoice_date, direction,
-               supplier_name, supplier_ncc, client_name, client_ncc, payment_mode,
-               total_ht, total_tva, other_taxes, total_ttc, tva_category, tva_rate,
-               journal_code, account_code, third_party_account,
-               is_asset_alert, arithmetic_ok, is_duplicate, notes, items
+            `INSERT INTO accounting_fne_batches (
+               organisation_id, dossier_name, dossier_ncc, invoice_count,
+               total_ht, total_tva, total_ttc, duplicates_count, alerts_count, created_by
              )
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              RETURNING *`,
             [
               orgId,
-              batch.id,
-              inv.filename,
-              inv.invoice_number,
-              inv.invoice_date,
-              inv.direction,
-              inv.supplier_name,
-              inv.supplier_ncc,
-              inv.client_name,
-              inv.client_ncc,
-              inv.payment_mode,
-              inv.total_ht,
-              inv.total_tva,
-              inv.other_taxes,
-              inv.total_ttc,
-              inv.tva_category,
-              inv.tva_rate,
-              inv.journal_code,
-              inv.account_code,
-              inv.third_party_account,
-              inv.is_asset_alert,
-              inv.arithmetic_ok,
-              inv.is_duplicate,
-              inv.notes,
-              JSON.stringify(inv.items),
+              dossierName,
+              dossierNcc,
+              parsedList.length,
+              totalHt,
+              totalTva,
+              totalTtc,
+              duplicatesCount,
+              alertsCount,
+              req.context.userId,
             ],
           )
         ).rows[0];
-        savedInvoices.push(row);
+      }
+
+      for (const inv of parsedList) {
+        await client.query(
+          `INSERT INTO accounting_fne_invoices (
+             organisation_id, batch_id, filename, invoice_number, invoice_date, direction,
+             supplier_name, supplier_ncc, client_name, client_ncc, payment_mode,
+             total_ht, total_tva, other_taxes, total_ttc, tva_category, tva_rate,
+             journal_code, account_code, third_party_account,
+             is_asset_alert, arithmetic_ok, is_duplicate, notes, items
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb)`,
+          [
+            orgId,
+            batch.id,
+            inv.filename,
+            inv.invoice_number,
+            inv.invoice_date,
+            inv.direction,
+            inv.supplier_name,
+            inv.supplier_ncc,
+            inv.client_name,
+            inv.client_ncc,
+            inv.payment_mode,
+            inv.total_ht,
+            inv.total_tva,
+            inv.other_taxes,
+            inv.total_ttc,
+            inv.tva_category,
+            inv.tva_rate,
+            inv.journal_code,
+            inv.account_code,
+            inv.third_party_account,
+            inv.is_asset_alert,
+            inv.arithmetic_ok,
+            inv.is_duplicate,
+            inv.notes,
+            JSON.stringify(inv.items),
+          ],
+        );
       }
 
       await client.query('COMMIT');
-      return { batch, invoices: savedInvoices };
+      return { batch, chunk_count: parsedList.length };
     } catch (e) {
       await client.query('ROLLBACK');
       throw e;

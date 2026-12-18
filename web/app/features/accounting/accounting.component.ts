@@ -8,6 +8,13 @@ type MissionRow = {
   annual: number;
 };
 
+function splitLinesToBullets(raw: string | null | undefined): string[] {
+  return String(raw || '')
+    .split('\n')
+    .map((l) => l.trim().replace(/^[•\-\*▪◦–—]+\s*/, '').trim())
+    .filter(Boolean);
+}
+
 const SECTOR_PRESETS: Record<string, { specificities: string; controls: string }> = {
   'Immobilier & Aménagement Foncier': {
     specificities:
@@ -99,8 +106,12 @@ export class AccountingComponent implements OnInit {
   draftSector = 'Immobilier & Aménagement Foncier';
   draftActivityDesc = '';
   draftEffectiveDate = new Date().toISOString().slice(0, 10);
-  draftSpecificities = SECTOR_PRESETS['Immobilier & Aménagement Foncier'].specificities;
-  draftControls = SECTOR_PRESETS['Immobilier & Aménagement Foncier'].controls;
+  draftSpecificitiesList: string[] = splitLinesToBullets(
+    SECTOR_PRESETS['Immobilier & Aménagement Foncier'].specificities,
+  );
+  draftControlsList: string[] = splitLinesToBullets(
+    SECTOR_PRESETS['Immobilier & Aménagement Foncier'].controls,
+  );
   draftGeneralConditions = '';
   draftMissions: MissionRow[] = [
     {
@@ -124,6 +135,11 @@ export class AccountingComponent implements OnInit {
   fneDossierNcc = '0601425B';
   selectedFneFiles: File[] = [];
   fneDragOver = false;
+  fneImporting = false;
+  fneImportTotal = 0;
+  fneImportProcessed = 0;
+  fneImportChunk = 0;
+  fneImportChunksTotal = 0;
 
   /* --- 3. Relevés Bancaires --- */
   bankStatements: any[] = [];
@@ -135,6 +151,7 @@ export class AccountingComponent implements OnInit {
   bankDossierName = 'CODIPAD SARL';
   selectedBankFile: File | null = null;
   bankDragOver = false;
+  bankImporting = false;
   reconcileDragOver = false;
   reconciling = false;
 
@@ -272,8 +289,8 @@ export class AccountingComponent implements OnInit {
         ? new Date().toISOString().slice(0, 10)
         : rawDate;
 
-    this.draftSpecificities = letter.specificities || '';
-    this.draftControls = letter.internal_controls || '';
+    this.draftSpecificitiesList = splitLinesToBullets(letter.specificities);
+    this.draftControlsList = splitLinesToBullets(letter.internal_controls);
     this.draftGeneralConditions = letter.general_conditions || this.defaultGeneralConditions;
     const rows = Array.isArray(letter.missions) ? letter.missions : [];
     this.draftMissions = rows.length
@@ -383,8 +400,52 @@ export class AccountingComponent implements OnInit {
     this.draftSector = sector;
     const preset = SECTOR_PRESETS[sector];
     if (preset) {
-      this.draftSpecificities = preset.specificities;
-      this.draftControls = preset.controls;
+      this.draftSpecificitiesList = splitLinesToBullets(preset.specificities);
+      this.draftControlsList = splitLinesToBullets(preset.controls);
+    }
+  }
+
+  addSpecificity(afterIdx?: number) {
+    if (afterIdx === undefined) {
+      this.draftSpecificitiesList = [...this.draftSpecificitiesList, ''];
+    } else {
+      const next = [...this.draftSpecificitiesList];
+      next.splice(afterIdx + 1, 0, '');
+      this.draftSpecificitiesList = next;
+    }
+  }
+
+  updateSpecificity(idx: number, val: string) {
+    this.draftSpecificitiesList[idx] = val;
+  }
+
+  removeSpecificity(idx: number) {
+    this.draftSpecificitiesList = this.draftSpecificitiesList.filter((_, i) => i !== idx);
+  }
+
+  addControl(afterIdx?: number) {
+    if (afterIdx === undefined) {
+      this.draftControlsList = [...this.draftControlsList, ''];
+    } else {
+      const next = [...this.draftControlsList];
+      next.splice(afterIdx + 1, 0, '');
+      this.draftControlsList = next;
+    }
+  }
+
+  updateControl(idx: number, val: string) {
+    this.draftControlsList[idx] = val;
+  }
+
+  removeControl(idx: number) {
+    this.draftControlsList = this.draftControlsList.filter((_, i) => i !== idx);
+  }
+
+  onBulletKeydown(event: KeyboardEvent, kind: 'spec' | 'ctrl', idx: number) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      if (kind === 'spec') this.addSpecificity(idx);
+      else this.addControl(idx);
     }
   }
 
@@ -457,8 +518,14 @@ export class AccountingComponent implements OnInit {
       activity_sector: this.draftSector,
       activity_description: this.draftActivityDesc,
       missions: this.draftMissions.filter((m) => m.label.trim()),
-      specificities: this.draftSpecificities,
-      internal_controls: this.draftControls,
+      specificities: this.draftSpecificitiesList
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('\n'),
+      internal_controls: this.draftControlsList
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join('\n'),
       general_conditions: this.draftGeneralConditions,
       effective_date: this.draftEffectiveDate,
     };
@@ -608,6 +675,15 @@ export class AccountingComponent implements OnInit {
     this.appendFneFiles(pdfs);
   }
 
+  get visibleFneChips(): File[] {
+    return this.selectedFneFiles.slice(0, 15);
+  }
+
+  get fneImportPercent(): number {
+    if (!this.fneImportTotal) return 0;
+    return Math.min(100, Math.round((this.fneImportProcessed / this.fneImportTotal) * 100));
+  }
+
   private appendFneFiles(incoming: File[]) {
     const existingKeys = new Set(this.selectedFneFiles.map((f) => `${f.name}:${f.size}`));
     const merged = [...this.selectedFneFiles];
@@ -618,7 +694,9 @@ export class AccountingComponent implements OnInit {
         merged.push(f);
       }
     }
-    this.selectedFneFiles = merged.slice(0, 100);
+    // Accept up to 5000 FNE PDFs — automatically split into chunks of 50 during upload
+    this.selectedFneFiles = merged.slice(0, 5000);
+    this.sync();
   }
 
   removeFneFile(index: number) {
@@ -636,25 +714,55 @@ export class AccountingComponent implements OnInit {
       this.error = 'Sélectionnez au moins un fichier PDF FNE.';
       return;
     }
+    const allFiles = [...this.selectedFneFiles];
+    const CHUNK_SIZE = 50;
+    const totalChunks = Math.ceil(allFiles.length / CHUNK_SIZE);
+
     this.busy = true;
+    this.fneImporting = true;
+    this.fneImportTotal = allFiles.length;
+    this.fneImportProcessed = 0;
+    this.fneImportChunk = 0;
+    this.fneImportChunksTotal = totalChunks;
     this.error = '';
     this.notice = '';
+    this.sync();
+
     try {
-      const formData = new FormData();
-      formData.append('dossier_name', this.fneDossierName.trim() || 'Dossier FNE');
-      formData.append('dossier_ncc', this.fneDossierNcc.trim());
-      for (const f of this.selectedFneFiles) {
-        formData.append('files', f);
+      let batchId = '';
+      let lastBatch: any = null;
+      const dossierName = this.fneDossierName.trim() || 'Dossier FNE';
+      const dossierNcc = this.fneDossierNcc.trim();
+
+      for (let c = 0; c < totalChunks; c++) {
+        this.fneImportChunk = c + 1;
+        this.sync();
+        const chunk = allFiles.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+        const formData = new FormData();
+        formData.append('dossier_name', dossierName);
+        formData.append('dossier_ncc', dossierNcc);
+        if (batchId) formData.append('batch_id', batchId);
+        for (const f of chunk) {
+          formData.append('files', f);
+        }
+        const res = await this.vm.api('accounting/fne/import', 'POST', formData);
+        lastBatch = res.batch;
+        if (!batchId && res.batch?.id) batchId = res.batch.id;
+        this.fneImportProcessed = Math.min(allFiles.length, (c + 1) * CHUNK_SIZE);
+        this.sync();
       }
-      const res = await this.vm.api('accounting/fne/import', 'POST', formData);
+
       this.selectedFneFiles = [];
       fileInput.value = '';
-      this.notice = `${res.batch.invoice_count} facture(s) FNE analysée(s) instantanément ! Total TTC : ${this.formatFcfa(res.batch.total_ttc)}.`;
-      await this.loadFneBatches(1);
-      await this.openFneBatch(res.batch.id, 1);
+      if (lastBatch) {
+        this.notice = `${lastBatch.invoice_count} facture(s) FNE analysée(s) avec succès ! Total TTC : ${this.formatFcfa(lastBatch.total_ttc)}.`;
+        await this.loadFneBatches(1);
+        await this.openFneBatch(lastBatch.id, 1);
+      }
     } catch (e: any) {
       this.error = e?.message || 'Erreur lors de l’import des factures FNE.';
     } finally {
+      this.fneImporting = false;
       this.busy = false;
       this.sync();
     }
@@ -838,8 +946,10 @@ export class AccountingComponent implements OnInit {
       return;
     }
     this.busy = true;
+    this.bankImporting = true;
     this.error = '';
     this.notice = '';
+    this.sync();
     try {
       const formData = new FormData();
       formData.append('dossier_name', this.bankDossierName.trim() || 'Dossier Banque');
@@ -861,6 +971,7 @@ export class AccountingComponent implements OnInit {
     } catch (e: any) {
       this.error = e?.message || 'Erreur lors de l’analyse du relevé bancaire.';
     } finally {
+      this.bankImporting = false;
       this.busy = false;
       this.sync();
     }
@@ -912,6 +1023,7 @@ export class AccountingComponent implements OnInit {
     this.reconciling = true;
     this.error = '';
     this.notice = '';
+    this.sync();
     try {
       const formData = new FormData();
       formData.append('file', file);

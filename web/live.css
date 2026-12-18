@@ -815,6 +815,78 @@
   font-size: 14px;
   line-height: 1;
 }
+@keyframes kora-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes kora-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+.kora-spinner {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid rgba(14, 165, 233, 0.22);
+  border-top-color: var(--primary, #0ea5e9);
+  border-radius: 50%;
+  animation: kora-spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+.kora-spinner-sm {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  border-radius: 50%;
+  animation: kora-spin 0.7s linear infinite;
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+.upload-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: #f0f9ff;
+  border: 1px solid #7dd3fc;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-top: 12px;
+}
+.upload-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #0c4a6e;
+}
+.upload-progress-track {
+  width: 100%;
+  height: 8px;
+  background: #e0f2fe;
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+}
+.upload-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #0284c7);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+.upload-progress-indeterminate {
+  width: 35%;
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #0284c7);
+  border-radius: 999px;
+  animation: kora-indeterminate 1.2s ease-in-out infinite;
+}
 @media (max-width: 640px) {
   .form-grid {
     grid-template-columns: 1fr;

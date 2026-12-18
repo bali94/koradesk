@@ -1,0 +1,892 @@
+<div class="website-management">
+  <div class="website-header-card">
+    <div class="website-header-top">
+      <div>
+        <div class="website-badge-row">
+          <span class="status-badge green">● Suite Cabinet Comptable OHADA / DGI CI</span>
+          <span class="pill-badge">⚡ Automatisation SYSCOHADA</span>
+        </div>
+        <h2>Espace Cabinet d’Expertise Comptable</h2>
+        <p class="subtitle">
+          Générez vos lettres de mission Word &amp; PDF avec logo et charte cabinet, importez vos factures FNE (DGI) en masse et contrôlez vos relevés &amp; rapprochements bancaires.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  @if (notice) {
+    <div class="live-message">{{ notice }}</div>
+  }
+  @if (error) {
+    <div class="live-alert">{{ error }}</div>
+  }
+
+  <div class="website-tabs-nav">
+    <button class="subtab-btn" [class.active]="activeTab === 'letters'" (click)="selectSubTab('letters')">
+      📄 Lettres de Mission ({{ lettersTotal }})
+    </button>
+    <button class="subtab-btn" [class.active]="activeTab === 'fne'" (click)="selectSubTab('fne')">
+      🧾 Factures FNE (DGI CI)
+    </button>
+    <button class="subtab-btn" [class.active]="activeTab === 'bank'" (click)="selectSubTab('bank')">
+      🏦 Relevés &amp; Rapprochement Bancaire
+    </button>
+  </div>
+
+  <!-- =====================================================================
+       ONGLET 1 : LETTRES DE MISSION AUTOMATISÉES
+       ===================================================================== -->
+  @if (activeTab === 'letters') {
+    <!-- PROFIL & LOGO DU CABINET (ENREGISTRÉ UNE FOIS POUR TOUTES) -->
+    <div class="card website-form-card" style="margin-bottom: 14px;">
+      <div class="panel-heading" style="margin-bottom: 0; align-items: center;">
+        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+          @if (draftLogoUrl) {
+            <img
+              [src]="draftLogoUrl"
+              alt="Logo cabinet"
+              style="max-height: 44px; max-width: 130px; object-fit: contain; background: #fff; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--border);"
+            />
+          } @else {
+            <div style="width: 44px; height: 44px; border-radius: 8px; background: var(--surface-alt, #f1f5f9); display: flex; align-items: center; justify-content: center; font-size: 20px; border: 1px dashed var(--border);">
+              🏢
+            </div>
+          }
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <strong>{{ draftCabinetName || vm.currentOrgName }}</strong>
+              <span
+                style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15);"
+                [style.background]="draftBrandColor"
+                title="Couleur charte cabinet"
+              ></span>
+              @if (draftLogoUrl) {
+                <span class="status-badge green" style="font-size: 11px;">Logo enregistré ✓</span>
+              } @else {
+                <span class="pill-badge" style="font-size: 11px;">Aucun logo défini</span>
+              }
+            </div>
+            <div class="muted" style="font-size: 12px; margin-top: 2px;">
+              {{ draftSignatoryName || 'Signataire non configuré' }}{{ draftSignatoryTitle ? ' · ' + draftSignatoryTitle : '' }}{{ draftCabinetNetwork ? ' · ' + draftCabinetNetwork : '' }}
+            </div>
+          </div>
+        </div>
+        <button type="button" class="btn small outline" (click)="showCabinetSettings = !showCabinetSettings">
+          {{ showCabinetSettings ? 'Fermer' : '⚙️ Logo & Profil du Cabinet' }}
+        </button>
+      </div>
+
+      @if (showCabinetSettings) {
+        <form class="new-post-form" style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border);" (submit)="saveCabinetSettings($event)">
+          <div class="form-grid">
+            <div class="full-width">
+              <span style="display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px;">
+                Logo du Cabinet — enregistré définitivement pour toutes vos lettres Word &amp; PDF (PNG / JPG)
+              </span>
+              <div
+                class="dropzone-interactive"
+                [class.dropzone-active]="logoDragOver"
+                style="padding: 14px;"
+                (click)="logoInput.click()"
+                (dragover)="onLogoDragOver($event)"
+                (dragleave)="onLogoDragLeave($event)"
+                (drop)="onLogoDrop($event)"
+              >
+                <input
+                  #logoInput
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  style="display: none;"
+                  (change)="onLogoFileSelected($event)"
+                />
+                @if (draftLogoUrl) {
+                  <div style="display: flex; align-items: center; justify-content: center; gap: 16px; flex-wrap: wrap;">
+                    <img
+                      [src]="draftLogoUrl"
+                      alt="Logo cabinet"
+                      style="max-height: 54px; max-width: 180px; object-fit: contain; background: #fff; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);"
+                    />
+                    <div style="text-align: left;">
+                      <strong style="display: block; font-size: 13px;">
+                        {{ uploadingLogo ? 'Enregistrement…' : 'Logo enregistré définitivement ✓' }}
+                      </strong>
+                      <span class="muted" style="font-size: 12px;">Glissez un autre PNG/JPG ou cliquez pour le remplacer</span>
+                    </div>
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      [disabled]="uploadingLogo"
+                      (click)="$event.stopPropagation(); clearCabinetLogo()"
+                    >
+                      Retirer
+                    </button>
+                  </div>
+                } @else {
+                  <div class="dropzone-icon" style="font-size: 22px;">🖼️</div>
+                  <div class="dropzone-title" style="font-size: 13px;">
+                    {{ uploadingLogo ? 'Téléversement du logo…' : 'Glissez-déposez le logo du cabinet ici ou cliquez (PNG / JPG)' }}
+                  </div>
+                }
+              </div>
+            </div>
+
+            <label>
+              <span>Nom du Cabinet</span>
+              <input [value]="draftCabinetName" (input)="draftCabinetName = $any($event.target).value" placeholder="Ex: EXPERTIZ POOL" />
+            </label>
+            <label>
+              <span>Réseau / Mention pied de page</span>
+              <input [value]="draftCabinetNetwork" (input)="draftCabinetNetwork = $any($event.target).value" placeholder="Ex: Membre du réseau/Network Member Empacta" />
+            </label>
+            <label>
+              <span>Couleur charte cabinet</span>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <input
+                  type="color"
+                  style="width: 46px; height: 38px; padding: 2px; cursor: pointer;"
+                  [value]="draftBrandColor"
+                  (input)="draftBrandColor = $any($event.target).value"
+                />
+                <input
+                  style="flex: 1;"
+                  [value]="draftBrandColor"
+                  (input)="draftBrandColor = $any($event.target).value"
+                  placeholder="#0369A1"
+                />
+              </div>
+            </label>
+            <label>
+              <span>Associé signataire</span>
+              <input [value]="draftSignatoryName" (input)="draftSignatoryName = $any($event.target).value" placeholder="Ex: Lassana Ouédraogo" />
+            </label>
+            <label>
+              <span>Titre du signataire</span>
+              <input [value]="draftSignatoryTitle" (input)="draftSignatoryTitle = $any($event.target).value" placeholder="Ex: Associé, Manager technique" />
+            </label>
+            <label>
+              <span>Référence interne signataire</span>
+              <input [value]="draftSignatoryRef" (input)="draftSignatoryRef = $any($event.target).value" placeholder="Ex: N° lo/aa/08/2026" />
+            </label>
+          </div>
+          <div class="form-actions" style="margin-top: 12px;">
+            <button type="submit" class="btn dark small" [disabled]="savingSettings || uploadingLogo">
+              {{ savingSettings ? 'Enregistrement…' : '💾 Enregistrer le profil du cabinet' }}
+            </button>
+          </div>
+        </form>
+      }
+    </div>
+
+    <div class="card website-form-card">
+      <div class="panel-heading" style="margin-bottom: 14px;">
+        <div>
+          <h3 style="margin: 0;">Générateur de Lettres de Mission</h3>
+          <p class="section-desc" style="margin: 4px 0 0;">
+            Export Word (.docx) &amp; PDF (.pdf) fidèle au modèle, avec logo enregistré, forfait en lettres et lettre d’acceptation synchronisée.
+          </p>
+        </div>
+        <button type="button" class="btn dark small" (click)="toggleNewLetterForm()">
+          {{ showLetterForm ? 'Fermer le formulaire' : '+ Nouvelle lettre de mission' }}
+        </button>
+      </div>
+
+      @if (showLetterForm) {
+        <form class="new-post-form" (submit)="saveLetter($event)">
+          @if (editingLetterId) {
+            <div class="live-message" style="margin-bottom: 14px;">
+              ✏️ <strong>Mode modification</strong> — Lettre de mission N° {{ editingLetterRef }} (les modifications mettront directement à jour les exports Word &amp; PDF).
+            </div>
+          }
+
+          <h4>1. Identité du Client &amp; Paramètres de la Lettre</h4>
+          <div class="form-grid">
+            <label>
+              <span>Raison sociale du client *</span>
+              <input required [value]="draftClientName" (input)="draftClientName = $any($event.target).value" placeholder="Ex: DISMA-CI" />
+            </label>
+            <label>
+              <span>Forme juridique</span>
+              <select [value]="draftLegalForm" (change)="draftLegalForm = $any($event.target).value">
+                <option value="SARL">SARL</option>
+                <option value="S.A">S.A</option>
+                <option value="SAS">SAS</option>
+                <option value="SUARL">SUARL</option>
+                <option value="EI">Entreprise Individuelle</option>
+              </select>
+            </label>
+            <label>
+              <span>N° de lettre (auto si vide)</span>
+              <input [value]="draftReference" (input)="draftReference = $any($event.target).value" placeholder="Ex: 008/2026" />
+            </label>
+            <label>
+              <span>Date de la lettre</span>
+              <input type="date" [value]="draftEffectiveDate" (input)="draftEffectiveDate = $any($event.target).value" />
+            </label>
+            <label class="full-width">
+              <span>Sous-titre / Slogan client (page de garde, optionnel)</span>
+              <input [value]="draftClientSubtitle" (input)="draftClientSubtitle = $any($event.target).value" placeholder="Ex: Le Promoteur idéal pour votre Projet Immobilier en Côte d’Ivoire" />
+            </label>
+            <label>
+              <span>Nom du dirigeant</span>
+              <input [value]="draftDirectorName" (input)="draftDirectorName = $any($event.target).value" placeholder="Ex: Monsieur Koné Moussa" />
+            </label>
+            <label>
+              <span>Fonction du dirigeant</span>
+              <input [value]="draftDirectorTitle" (input)="draftDirectorTitle = $any($event.target).value" placeholder="Président Directeur Général" />
+            </label>
+            <label>
+              <span>Siège de l’entreprise</span>
+              <input [value]="draftClientAddress" (input)="draftClientAddress = $any($event.target).value" placeholder="Ex: Abidjan-Djorogobité" />
+            </label>
+            <label>
+              <span>Modèle sectoriel (pré-remplit les spécificités)</span>
+              <select [value]="draftSector" (change)="applySectorPreset($any($event.target).value)">
+                @for (s of sectorPresetKeys; track s) {
+                  <option [value]="s">{{ s }}</option>
+                }
+              </select>
+            </label>
+            <label class="full-width">
+              <span>VOTRE ENTREPRISE (présentation)</span>
+              <textarea rows="3" [value]="draftActivityDesc" (input)="draftActivityDesc = $any($event.target).value" placeholder="Ex: Filiale du groupe..., créée en..., activités principales..."></textarea>
+            </label>
+            <label class="full-width">
+              <span>Spécificités sectorielles (optionnel, éditable)</span>
+              <textarea rows="4" [value]="draftSpecificities" (input)="draftSpecificities = $any($event.target).value"></textarea>
+            </label>
+            <label class="full-width">
+              <span>Obligations de contrôle interne et pièces justificatives (optionnel, éditable)</span>
+              <textarea rows="4" [value]="draftControls" (input)="draftControls = $any($event.target).value"></textarea>
+            </label>
+          </div>
+
+          <h4 style="margin-top: 18px;">2. Missions &amp; Honoraires (FCFA)</h4>
+          <div class="table-wrap" style="margin-bottom: 12px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Rubrique de mission</th>
+                  <th style="width: 140px;">Mensuel (FCFA)</th>
+                  <th style="width: 150px;">Annuel (FCFA)</th>
+                  <th style="width: 60px;"></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (m of draftMissions; track $index) {
+                  <tr>
+                    <td>
+                      <input
+                        style="width: 100%; padding: 6px 8px;"
+                        [value]="m.label"
+                        (input)="m.label = $any($event.target).value"
+                        placeholder="Intitulé de la prestation"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        style="width: 100%; padding: 6px 8px;"
+                        [value]="m.monthly"
+                        (input)="updateMissionMonthly(m, $any($event.target).value)"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        min="0"
+                        style="width: 100%; padding: 6px 8px;"
+                        [value]="m.annual"
+                        (input)="updateMissionAnnual(m, $any($event.target).value)"
+                      />
+                    </td>
+                    <td style="text-align: right;">
+                      <button type="button" class="admin-btn-action danger" (click)="removeMissionRow($index)">✕</button>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <button type="button" class="btn small outline" (click)="addMissionRow()">+ Ajouter une rubrique</button>
+            <strong style="font-size: 16px; color: var(--primary);">
+              Forfait annuel total HT : {{ formatFcfa(draftTotalAnnual) }}
+            </strong>
+          </div>
+
+          <div style="margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+              <div>
+                <strong style="font-size: 14px;">3. Conditions Générales</strong>
+                <div class="muted" style="font-size: 12px;">
+                  Modèle complet pré-rempli et nettoyé (variables automatiques <code>{{'{{CABINET}}'}}</code>, <code>{{'{{CLIENT}}'}}</code>, <code>{{'{{DATE}}'}}</code>).
+                </div>
+              </div>
+              <div style="display: flex; gap: 8px;">
+                <button type="button" class="btn small outline" (click)="showGeneralConditions = !showGeneralConditions">
+                  {{ showGeneralConditions ? 'Masquer les 14 articles' : '✏️ Personnaliser les clauses' }}
+                </button>
+                @if (showGeneralConditions) {
+                  <button type="button" class="btn small outline" (click)="resetGeneralConditions()">
+                    ↺ Modèle par défaut
+                  </button>
+                }
+              </div>
+            </div>
+            @if (showGeneralConditions) {
+              <textarea
+                rows="12"
+                style="width: 100%; margin-top: 10px; font-family: inherit; font-size: 13px; line-height: 1.5;"
+                [value]="draftGeneralConditions"
+                (input)="draftGeneralConditions = $any($event.target).value"
+              ></textarea>
+            }
+          </div>
+
+          <div class="form-actions" style="margin-top: 16px;">
+            <button type="submit" class="btn dark" [disabled]="busy || uploadingLogo">
+              @if (busy) {
+                Enregistrement…
+              } @else if (editingLetterId) {
+                💾 Enregistrer les modifications (N° {{ editingLetterRef }})
+              } @else {
+                ✅ Enregistrer &amp; Générer la lettre de mission
+              }
+            </button>
+            <button type="button" class="btn outline" (click)="toggleNewLetterForm()">Annuler</button>
+          </div>
+        </form>
+      }
+
+      <div class="table-wrap" style="margin-top: 14px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Référence</th>
+              <th>Client</th>
+              <th>Secteur</th>
+              <th>Forfait annuel HT</th>
+              <th>Statut</th>
+              <th style="text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (l of letters; track l.id) {
+              <tr>
+                <td><strong>N° {{ l.reference }}</strong></td>
+                <td>
+                  <strong>{{ l.client_name }} {{ l.legal_form }}</strong>
+                  @if (l.director_name) {
+                    <div class="muted" style="font-size: 12px;">{{ l.director_name }}</div>
+                  }
+                </td>
+                <td>{{ l.activity_sector || '—' }}</td>
+                <td style="white-space: nowrap;"><strong>{{ formatFcfa(l.total_annual) }}</strong></td>
+                <td>
+                  <select
+                    class="admin-table-select"
+                    [value]="l.status"
+                    [disabled]="busy"
+                    (change)="changeLetterStatus(l, $any($event.target).value)"
+                  >
+                    <option value="draft">Brouillon</option>
+                    <option value="sent">Envoyée</option>
+                    <option value="signed">Signée ✓</option>
+                  </select>
+                </td>
+                <td style="text-align: right; white-space: nowrap;">
+                  <button
+                    type="button"
+                    class="admin-btn-action primary"
+                    title="Télécharger en Word (.docx)"
+                    [disabled]="busy"
+                    (click)="downloadLetterDocx(l)"
+                  >
+                    📥 Word
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-btn-action primary"
+                    title="Télécharger en PDF (.pdf)"
+                    [disabled]="busy"
+                    (click)="downloadLetterPdf(l)"
+                  >
+                    📕 PDF
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-btn-action"
+                    title="Modifier cette lettre"
+                    [disabled]="busy"
+                    (click)="startEditLetter(l)"
+                  >
+                    ✏️
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-btn-action"
+                    title="Dupliquer pour un nouveau client"
+                    [disabled]="busy"
+                    (click)="duplicateLetter(l)"
+                  >
+                    📋
+                  </button>
+                  @if (vm.canManage) {
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      title="Supprimer"
+                      [disabled]="busy"
+                      (click)="deleteLetter(l)"
+                    >
+                      🗑️
+                    </button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="muted" style="text-align: center; padding: 20px;">
+                  Aucune lettre de mission enregistrée. Cliquez sur « + Nouvelle lettre de mission » pour générer la première en quelques secondes.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (lettersTotal > lettersPageSize) {
+        <div class="pagination-bar">
+          <button type="button" class="btn small outline" [disabled]="busy || lettersPage <= 1" (click)="loadLetters(lettersPage - 1)">← Précédent</button>
+          <span class="pagination-info">Page {{ lettersPage }} / {{ lettersPageCount }} · {{ lettersTotal }} lettre(s)</span>
+          <button type="button" class="btn small outline" [disabled]="busy || lettersPage >= lettersPageCount" (click)="loadLetters(lettersPage + 1)">Suivant →</button>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- =====================================================================
+       ONGLET 2 : IMPORT MASSIF FACTURES FNE (DGI CÔTE D'IVOIRE)
+       ===================================================================== -->
+  @if (activeTab === 'fne') {
+    <div class="card website-form-card">
+      <h3>Import Massif de Factures Normalisées FNE (DGI Côte d’Ivoire)</h3>
+      <p class="section-desc">
+        Sélectionnez 1 à 100 PDFs FNE d’un coup : extraction instantanée, détection automatique Achat/Vente par NCC, ventilation TVA 18 % / Exo 0 %, alerte immobilisations (24x), contrôle des doublons et export SYSCOHADA / Sage 100.
+      </p>
+
+      <form class="new-post-form" (submit)="importFne($event, fneFileInput)">
+        <div class="form-grid">
+          <label>
+            <span>Nom du dossier client *</span>
+            <input required [value]="fneDossierName" (input)="fneDossierName = $any($event.target).value" placeholder="Ex: DISMA-CI" />
+          </label>
+          <label>
+            <span>NCC du dossier client (pour distinguer Achats vs Ventes)</span>
+            <input [value]="fneDossierNcc" (input)="fneDossierNcc = $any($event.target).value" placeholder="Ex: 0601425B" />
+          </label>
+          <div class="full-width media-upload-field">
+            <span class="upload-field-title">Fichiers PDF FNE (glissez-déposez ou cliquez — jusqu’à 100 PDFs)</span>
+            <div
+              class="post-media-dropzone dropzone-interactive"
+              [class.dropzone-active]="fneDragOver"
+              (dragover)="onFneDragOver($event)"
+              (dragleave)="onFneDragLeave($event)"
+              (drop)="onFneDrop($event)"
+              (click)="fneFileInput.click()"
+            >
+              <div class="dropzone-center">
+                <span style="font-size: 26px;">📄</span>
+                <strong>Glissez-déposez vos factures PDF FNE ici</strong>
+                <span class="field-hint">ou cliquez pour parcourir votre ordinateur (sélection multiple autorisée)</span>
+              </div>
+              <input #fneFileInput type="file" multiple accept="application/pdf" (change)="onFneFilesSelected($event)" hidden />
+            </div>
+            @if (selectedFneFiles.length) {
+              <div class="dropped-files-box">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <strong>{{ selectedFneFiles.length }} fichier(s) PDF prêt(s) à extraire</strong>
+                  <button type="button" class="admin-btn-action danger" (click)="clearFneFiles(fneFileInput)">✕ Tout retirer</button>
+                </div>
+                <div class="dropped-files-chips">
+                  @for (f of selectedFneFiles.slice(0, 12); track f.name + f.size; let i = $index) {
+                    <span class="dropped-file-chip">
+                      📄 {{ f.name }}
+                      <button type="button" (click)="removeFneFile(i)" title="Retirer">×</button>
+                    </span>
+                  }
+                  @if (selectedFneFiles.length > 12) {
+                    <span class="dropped-file-chip muted">+ {{ selectedFneFiles.length - 12 }} autre(s)…</span>
+                  }
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+        <div class="form-actions" style="margin-top: 14px;">
+          <button type="submit" class="btn dark" [disabled]="busy || !selectedFneFiles.length">
+            {{ busy ? 'Extraction en cours…' : '⚡ Extraire & Générer les écritures SYSCOHADA' }}
+          </button>
+        </div>
+      </form>
+
+      <h4>Lots FNE importés ({{ fneBatchesTotal }})</h4>
+      <div class="table-wrap" style="margin-top: 10px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Dossier (NCC)</th>
+              <th>Factures</th>
+              <th>Total HT</th>
+              <th>Total TVA</th>
+              <th>Total TTC</th>
+              <th>Contrôles</th>
+              <th style="text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (b of fneBatches; track b.id) {
+              <tr class="clickable-row" [class.selected-row]="selectedFneBatch?.id === b.id" (click)="openFneBatch(b.id, 1)">
+                <td>
+                  <strong>{{ b.dossier_name }}</strong>
+                  @if (b.dossier_ncc) {
+                    <div class="muted" style="font-size: 12px;">NCC : {{ b.dossier_ncc }}</div>
+                  }
+                </td>
+                <td><strong>{{ b.invoice_count }}</strong></td>
+                <td style="white-space: nowrap;">{{ formatFcfa(b.total_ht) }}</td>
+                <td style="white-space: nowrap;">{{ formatFcfa(b.total_tva) }}</td>
+                <td style="white-space: nowrap;"><strong>{{ formatFcfa(b.total_ttc) }}</strong></td>
+                <td>
+                  @if (b.duplicates_count > 0) {
+                    <span class="tag urgent">{{ b.duplicates_count }} doublon(s)</span>
+                  }
+                  @if (b.alerts_count > 0) {
+                    <span class="tag">{{ b.alerts_count }} alerte(s)</span>
+                  }
+                  @if (!b.duplicates_count && !b.alerts_count) {
+                    <span class="status-badge green">✓ OK</span>
+                  }
+                </td>
+                <td style="text-align: right; white-space: nowrap;" (click)="$event.stopPropagation()">
+                  <button type="button" class="admin-btn-action" (click)="openFneBatch(b.id, 1)">👁️ Ouvrir</button>
+                  <button type="button" class="admin-btn-action primary" (click)="exportFne(b, 'csv')">📥 CSV</button>
+                  <button type="button" class="admin-btn-action" (click)="exportFne(b, 'sage')">📥 Sage</button>
+                  @if (vm.canManage) {
+                    <button type="button" class="admin-btn-action danger" (click)="deleteFneBatch(b)">🗑️</button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="7" class="muted" style="text-align: center; padding: 18px;">
+                  Aucun lot FNE importé pour l’instant. Importez vos PDFs FNE ci-dessus.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (selectedFneBatch) {
+        <div class="project-detail-box" style="margin-top: 18px; border-radius: 8px;">
+          <div class="panel-heading" style="margin-bottom: 12px;">
+            <h4 style="margin: 0;">
+              📋 Détail du lot : {{ selectedFneBatch.dossier_name }} ({{ fneInvoicesTotal }} facture(s))
+            </h4>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" class="btn small dark" (click)="exportFne(selectedFneBatch, 'csv')">📥 Exporter Excel / CSV</button>
+              <button type="button" class="btn small outline" (click)="exportFne(selectedFneBatch, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date / N° FNE</th>
+                  <th>Sens / Tiers (NCC)</th>
+                  <th>HT / TVA / TTC</th>
+                  <th>TVA</th>
+                  <th>Compte Charge/Immo</th>
+                  <th>Compte Tiers</th>
+                  <th>Contrôle</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (inv of fneInvoices; track inv.id) {
+                  <tr>
+                    <td>
+                      <strong>{{ inv.invoice_date || '—' }}</strong>
+                      <div class="muted" style="font-size: 11.5px;">{{ inv.invoice_number || inv.filename }}</div>
+                    </td>
+                    <td>
+                      <span class="tag">{{ inv.direction === 'sale' ? 'Vente (VTES)' : 'Achat (ACHT)' }}</span>
+                      <strong>{{ inv.direction === 'sale' ? inv.client_name : inv.supplier_name }}</strong>
+                      <div class="muted" style="font-size: 11.5px;">NCC : {{ inv.direction === 'sale' ? inv.client_ncc : inv.supplier_ncc }}</div>
+                    </td>
+                    <td style="white-space: nowrap; font-size: 12.5px;">
+                      HT: {{ formatFcfa(inv.total_ht) }}<br/>
+                      TVA: {{ formatFcfa(inv.total_tva) }}<br/>
+                      <strong>TTC: {{ formatFcfa(inv.total_ttc) }}</strong>
+                    </td>
+                    <td>
+                      <span class="tag">{{ inv.tva_rate }}%</span>
+                      <div class="muted" style="font-size: 11px;">{{ inv.tva_category }}</div>
+                    </td>
+                    <td>
+                      <input
+                        class="admin-table-input"
+                        style="width: 92px; font-family: monospace;"
+                        [value]="inv.account_code"
+                        (change)="updateFneAccount(inv, 'account_code', $any($event.target).value)"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        class="admin-table-input"
+                        style="width: 112px; font-family: monospace;"
+                        [value]="inv.third_party_account"
+                        (change)="updateFneAccount(inv, 'third_party_account', $any($event.target).value)"
+                      />
+                    </td>
+                    <td style="font-size: 12px;">
+                      @if (inv.is_duplicate) {
+                        <span class="tag urgent">⚠️ Doublon FNE</span>
+                      } @else if (inv.is_asset_alert) {
+                        <span class="tag urgent">⚠️ Immobilisation</span>
+                      } @else if (!inv.arithmetic_ok) {
+                        <span class="tag urgent">⚠️ Écart calcul</span>
+                      } @else {
+                        <span class="status-badge green">✓ Conforme</span>
+                      }
+                      @if (inv.notes) {
+                        <div class="muted" style="font-size: 11px; margin-top: 3px;">{{ inv.notes }}</div>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          @if (fneInvoicesTotal > 25) {
+            <div class="pagination-bar">
+              <button type="button" class="btn small outline" [disabled]="fneInvoicesPage <= 1" (click)="openFneBatch(selectedFneBatch.id, fneInvoicesPage - 1)">← Précédent</button>
+              <span class="pagination-info">Page {{ fneInvoicesPage }} / {{ fneInvoicesPageCount }} · {{ fneInvoicesTotal }} factures</span>
+              <button type="button" class="btn small outline" [disabled]="fneInvoicesPage >= fneInvoicesPageCount" (click)="openFneBatch(selectedFneBatch.id, fneInvoicesPage + 1)">Suivant →</button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+
+  <!-- =====================================================================
+       ONGLET 3 : RELEVÉS BANCAIRES & RAPPROCHEMENT
+       ===================================================================== -->
+  @if (activeTab === 'bank') {
+    <div class="card website-form-card">
+      <h3>Relevés Bancaires &amp; Rapprochement Automatique</h3>
+      <p class="section-desc">
+        Importez un relevé PDF (BACI, SGBCI, NSIA, Ecobank…) ou un export CSV bancaire : détection automatique des pages manquantes dans les scans, extraction des chèques &amp; frais (631 / TOB / Timbre 100 F), et rapprochement avec le Grand-Livre Banque (521).
+      </p>
+
+      <form class="new-post-form" (submit)="importBank($event, bankFileInput)">
+        <div class="form-grid">
+          <label>
+            <span>Nom du dossier client *</span>
+            <input required [value]="bankDossierName" (input)="bankDossierName = $any($event.target).value" placeholder="Ex: CODIPAD SARL" />
+          </label>
+          <div class="full-width media-upload-field">
+            <span class="upload-field-title">Fichier Relevé Bancaire (glissez-déposez un PDF ou CSV)</span>
+            <div
+              class="post-media-dropzone dropzone-interactive"
+              [class.dropzone-active]="bankDragOver"
+              (dragover)="onBankDragOver($event)"
+              (dragleave)="onBankDragLeave($event)"
+              (drop)="onBankDrop($event)"
+              (click)="bankFileInput.click()"
+            >
+              <div class="dropzone-center">
+                <span style="font-size: 26px;">🏦</span>
+                <strong>{{ selectedBankFile ? selectedBankFile.name : 'Glissez-déposez votre relevé bancaire (PDF ou CSV) ici' }}</strong>
+                <span class="field-hint">ou cliquez pour sélectionner · PDF natif, PDF scanné (BACI, SGCI, NSIA, Ecobank…) ou CSV e-banking</span>
+              </div>
+              <input #bankFileInput type="file" accept="application/pdf,.csv,text/csv" (change)="onBankFileSelected($event)" hidden />
+            </div>
+          </div>
+        </div>
+        <div class="form-actions" style="margin-top: 14px;">
+          <button type="submit" class="btn dark" [disabled]="busy || !selectedBankFile">
+            {{ busy ? 'Analyse en cours…' : '🏦 Analyser le relevé bancaire' }}
+          </button>
+        </div>
+      </form>
+
+      <h4>Relevés analysés ({{ bankTotal }})</h4>
+      <div class="table-wrap" style="margin-top: 10px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Dossier &amp; Banque</th>
+              <th>Période</th>
+              <th>Pages / Intégrité</th>
+              <th>Opérations</th>
+              <th>Totaux extraits</th>
+              <th style="text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (s of bankStatements; track s.id) {
+              <tr class="clickable-row" [class.selected-row]="selectedStatement?.id === s.id" (click)="openBankStatement(s.id)">
+                <td>
+                  <strong>{{ s.dossier_name }}</strong>
+                  <div class="muted" style="font-size: 12px;">{{ s.bank_name }} @if (s.account_number) { · Cpt {{ s.account_number }} }</div>
+                </td>
+                <td>{{ s.period_label || '—' }}</td>
+                <td>
+                  @if (s.missing_pages?.length) {
+                    <span class="tag urgent">⚠️ Page(s) manquante(s) : {{ s.missing_pages.join(', ') }} / {{ s.pages_expected }}</span>
+                  } @else {
+                    <span class="status-badge green">✓ {{ s.pages_found }} / {{ s.pages_expected }} pages</span>
+                  }
+                </td>
+                <td><strong>{{ s.operations_count ?? s.operations?.length ?? 0 }}</strong></td>
+                <td style="font-size: 12.5px; white-space: nowrap;">
+                  Débit : {{ formatFcfa(s.total_debit) }}<br/>
+                  Crédit : {{ formatFcfa(s.total_credit) }}
+                </td>
+                <td style="text-align: right; white-space: nowrap;" (click)="$event.stopPropagation()">
+                  <button type="button" class="admin-btn-action" (click)="openBankStatement(s.id)">👁️ Ouvrir</button>
+                  <button type="button" class="admin-btn-action primary" (click)="exportBank(s, 'csv')">📥 CSV</button>
+                  <button type="button" class="admin-btn-action" (click)="exportBank(s, 'sage')">📥 Sage</button>
+                  @if (vm.canManage) {
+                    <button type="button" class="admin-btn-action danger" (click)="deleteBankStatement(s)">🗑️</button>
+                  }
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="muted" style="text-align: center; padding: 18px;">
+                  Aucun relevé bancaire analysé pour l’instant.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (selectedStatement) {
+        <div class="project-detail-box" style="margin-top: 18px; border-radius: 8px;">
+          <div class="panel-heading" style="margin-bottom: 12px;">
+            <div>
+              <h4 style="margin: 0;">🏦 {{ selectedStatement.dossier_name }} — {{ selectedStatement.bank_name }}</h4>
+              <small class="muted">{{ selectedStatement.filename }} · {{ bankOpsTotal }} opération(s)</small>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <label
+                class="btn small dark upload-trigger-btn"
+                [class.dropzone-active]="reconcileDragOver"
+                (dragover)="onReconcileDragOver($event)"
+                (dragleave)="onReconcileDragLeave($event)"
+                (drop)="onReconcileDrop($event)"
+              >
+                <span>{{ reconciling ? 'Rapprochement…' : '🔄 Déposer / Choisir Grand-Livre 521 (CSV)' }}</span>
+                <input type="file" accept=".csv,text/csv" (change)="reconcileWithLedger($event)" hidden />
+              </label>
+              <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'csv')">📥 Export CSV</button>
+              <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
+            </div>
+          </div>
+
+          @if (selectedStatement.missing_pages?.length) {
+            <div class="live-alert" style="margin-bottom: 12px; display: block;">
+              <strong>⚠️ Alerte intégrité du scan :</strong> La/les page(s) <strong>{{ selectedStatement.missing_pages.join(', ') }}</strong> manquent sur un total de {{ selectedStatement.pages_expected }} pages. Demandez la numérisation complète avant import comptable définitif.
+            </div>
+          }
+          @if (selectedStatement.is_scanned) {
+            <div class="website-callout-info" style="margin-bottom: 12px;">
+              <span class="callout-icon">🔎</span>
+              <div class="callout-text">
+                <strong>Document scanné détecté :</strong> vérifiez les montants signalés avec les totaux de fin de relevé
+                @if (selectedStatement.stated_debit || selectedStatement.stated_credit) {
+                  (Débit déclaré : <strong>{{ formatFcfa(selectedStatement.stated_debit) }}</strong> · Crédit déclaré : <strong>{{ formatFcfa(selectedStatement.stated_credit) }}</strong>
+                  @if (selectedStatement.closing_balance) { · Solde fin : <strong>{{ formatFcfa(selectedStatement.closing_balance) }}</strong> }).
+                }
+              </div>
+            </div>
+          }
+
+          @if (selectedStatement.reconciliation; as rec) {
+            <div class="timesheet-summary-card" style="margin-bottom: 14px;">
+              <div class="timesheet-stat">
+                <span class="stat-label">✅ Rapprochées</span>
+                <strong class="stat-value highlight">{{ rec.matched_count }}</strong>
+              </div>
+              <div class="timesheet-stat">
+                <span class="stat-label">⚠️ En banque uniquement</span>
+                <strong class="stat-value">{{ rec.bank_only_count }}</strong>
+              </div>
+              <div class="timesheet-stat">
+                <span class="stat-label">⏳ Suspens comptables (521)</span>
+                <strong class="stat-value">{{ rec.ledger_only_count }}</strong>
+              </div>
+            </div>
+          }
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Libellé &amp; Catégorie</th>
+                  <th>Réf. / Chèque</th>
+                  <th>Compte SYSCOHADA</th>
+                  <th>Débit</th>
+                  <th>Crédit</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (op of pagedBankOps; track op.index) {
+                  <tr>
+                    <td style="white-space: nowrap;">{{ op.date || '—' }}</td>
+                    <td>
+                      <strong>{{ op.description }}</strong>
+                      <div class="muted" style="font-size: 11.5px;">{{ op.category }}</div>
+                    </td>
+                    <td style="font-size: 12px;">
+                      {{ op.reference || '—' }}
+                      @if (op.cheque_number) {
+                        <div><span class="tag">Chq {{ op.cheque_number }}</span></div>
+                      }
+                    </td>
+                    <td><code>{{ op.suggested_account }}</code></td>
+                    <td style="white-space: nowrap; color: #b91c1c;">{{ op.debit ? formatFcfa(op.debit) : '—' }}</td>
+                    <td style="white-space: nowrap; color: #15803d;">{{ op.credit ? formatFcfa(op.credit) : '—' }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="6" class="muted" style="text-align: center; padding: 16px;">
+                      Aucune opération structurée extraite.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          @if (bankOpsTotal > bankOpsPageSize) {
+            <div class="pagination-bar">
+              <button type="button" class="btn small outline" [disabled]="busy || bankOpsPage <= 1" (click)="openBankStatement(selectedStatement.id, bankOpsPage - 1)">← Précédent</button>
+              <span class="pagination-info">Page {{ bankOpsPage }} / {{ bankOpsPageCount }} · {{ bankOpsTotal }} opérations</span>
+              <button type="button" class="btn small outline" [disabled]="busy || bankOpsPage >= bankOpsPageCount" (click)="openBankStatement(selectedStatement.id, bankOpsPage + 1)">Suivant →</button>
+            </div>
+          }
+        </div>
+      }
+    </div>
+  }
+</div>

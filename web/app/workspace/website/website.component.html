@@ -107,7 +107,13 @@
           <!-- Upload direct du logo -->
           <div class="media-upload-field">
             <span class="upload-field-title">Logo de l'entreprise (optionnel)</span>
-            <div class="logo-upload-box">
+            <div
+              class="logo-upload-box"
+              [class.dropzone-active]="logoDragOver"
+              (dragover)="onLogoDragOver($event)"
+              (dragleave)="onLogoDragLeave($event)"
+              (drop)="onLogoDrop($event)"
+            >
               @if (vm.website?.logo_url) {
                 <img [src]="vm.website?.logo_url" alt="Logo actuel" class="logo-preview-thumb" />
               } @else {
@@ -317,19 +323,27 @@
             </label>
             <div class="full-width media-upload-field">
               <span class="upload-field-title">Photo ou vidéo (optionnel · max 10 Mo)</span>
-              <div class="post-media-dropzone">
-                <label class="btn small outline upload-trigger-btn">
-                  <span>📎 Choisir une image ou une vidéo</span>
-                  <input
-                    #postFileInput
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,video/ogg"
-                    [disabled]="vm.websiteBusy || uploadingPostMedia"
-                    (change)="onPostFileSelected($event)"
-                    hidden
-                  />
-                </label>
-                <span class="field-hint">Images (PNG, JPG, WebP, GIF) ou Vidéos (MP4, WebM, MOV)</span>
+              <div
+                class="post-media-dropzone dropzone-interactive"
+                [class.dropzone-active]="postDragOver"
+                (dragover)="onPostDragOver($event)"
+                (dragleave)="onPostDragLeave($event)"
+                (drop)="onPostDrop($event)"
+                (click)="postFileInput.click()"
+              >
+                <div class="dropzone-center">
+                  <span style="font-size: 22px;">📎</span>
+                  <strong>Glissez-déposez une image ou une vidéo ici</strong>
+                  <span class="field-hint">ou cliquez pour choisir (PNG, JPG, WebP, GIF, MP4, WebM, MOV · max 10 Mo)</span>
+                </div>
+                <input
+                  #postFileInput
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,video/ogg"
+                  [disabled]="vm.websiteBusy || uploadingPostMedia"
+                  (change)="onPostFileSelected($event)"
+                  hidden
+                />
               </div>
 
               @if (selectedPostFile) {

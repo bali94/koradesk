@@ -21,6 +21,8 @@ export class WebsiteComponent implements OnDestroy {
 
   uploadingLogo = false;
   uploadingPostMedia = false;
+  logoDragOver = false;
+  postDragOver = false;
   selectedPostFile: File | null = null;
   selectedPostPreviewUrl = '';
   selectedPostMediaType: 'image' | 'video' | 'none' = 'none';
@@ -68,7 +70,30 @@ export class WebsiteComponent implements OnDestroy {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    await this.uploadLogoFile(file);
+  }
 
+  onLogoDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.logoDragOver = true;
+  }
+
+  onLogoDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.logoDragOver = false;
+  }
+
+  onLogoDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.logoDragOver = false;
+    const file = event.dataTransfer?.files?.[0];
+    if (file) void this.uploadLogoFile(file);
+  }
+
+  private async uploadLogoFile(file: File) {
     if (!file.type.startsWith('image/')) {
       this.vm.websiteError = 'Veuillez sélectionner une image (PNG, JPG, WebP, GIF ou SVG) pour le logo.';
       return;
@@ -101,17 +126,40 @@ export class WebsiteComponent implements OnDestroy {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
+    this.applyPostFile(file, input);
+  }
 
+  onPostDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.postDragOver = true;
+  }
+
+  onPostDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.postDragOver = false;
+  }
+
+  onPostDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.postDragOver = false;
+    const file = event.dataTransfer?.files?.[0];
+    if (file) this.applyPostFile(file);
+  }
+
+  private applyPostFile(file: File, input?: HTMLInputElement) {
     const isImage = file.type.startsWith('image/');
     const isVideo = file.type.startsWith('video/');
     if (!isImage && !isVideo) {
       this.vm.websiteError = 'Format non supporté. Choisissez une image (PNG, JPG, WebP, GIF) ou une vidéo (MP4, WebM, MOV).';
-      input.value = '';
+      if (input) input.value = '';
       return;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
       this.vm.websiteError = 'Le fichier dépasse la limite autorisée de 10 Mo.';
-      input.value = '';
+      if (input) input.value = '';
       return;
     }
 

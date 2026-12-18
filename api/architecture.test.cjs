@@ -9,10 +9,17 @@ const { TicketService } = require('../api-dist/src/features/ticket/ticket.servic
 const { ProjectService } = require('../api-dist/src/features/project/project.service');
 const { WebsiteService } = require('../api-dist/src/features/website/website.service');
 const { isAllowedCorsOrigin } = require('../api-dist/src/bootstrap');
+const {
+  parseFneInvoiceText,
+  parseBankStatementText,
+  numberToFrenchWords,
+  buildMissionLetterDocx,
+  buildMissionLetterPdf,
+} = require('../api-dist/src/features/accounting/accounting.parsers');
 
 test('all feature modules wire a separate controller and injectable service', () => {
   const features = Reflect.getMetadata(MODULE_METADATA.IMPORTS, AppModule).slice(1);
-  assert.equal(features.length, 14);
+  assert.equal(features.length, 15);
   for (const feature of features) {
     const [controller] = Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, feature);
     const [service] = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, feature);
@@ -148,4 +155,83 @@ test('CORS strictly rejects untrusted external origins', () => {
   assert.equal(isAllowedCorsOrigin('http://localhost:8080', allowed), true);
   assert.equal(isAllowedCorsOrigin('https://evil-attacker.com', allowed), false);
   assert.equal(isAllowedCorsOrigin('http://www.koradesk.net', allowed), false);
+});
+
+test('accounting parsers extract FNE invoices, detect missing bank pages and build DOCX letters', async () => {
+  const fneText = `SOCIETE IVOIRIENNE D'ARTICLE DE MENAGE
+NCC : 0175265N
+Date et heure :07/01/2026 08:35:01
+Mode de paiement :Chèque
+Facture de vente Nº 0175265N26000002252
+Client
+Nom :DISMA-CI
+NCC :0601425B
+RéfDésignationP.U HTQtéUnitéTaxes (%)Rem. (%)Montant HT
+1000NAS-T12N1 - SPLIT 12.000 BTU NASCO
+82 6271UNTVA (18)082 627
+TOTAL HT309 322
+TVA55 678
+TOTAL TTC365 000
+AUTRES TAXES0
+TOTAL A PAYER365 000
+RESUME DE LA FACTURE
+CATEGORIESOUS-TOTALTAUX (%)TOTAL TAXES
+TVA normal - TVA sur HT 18,00% - A309 32218%55 678`;
+
+  const parsed = parseFneInvoiceText(fneText, 'sociam.pdf', '0601425B');
+  assert.equal(parsed.invoice_number, '0175265N26000002252');
+  assert.equal(parsed.direction, 'purchase');
+  assert.equal(parsed.journal_code, 'ACHT');
+  assert.equal(parsed.total_ht, 309322);
+  assert.equal(parsed.total_tva, 55678);
+  assert.equal(parsed.total_ttc, 365000);
+  assert.equal(parsed.arithmetic_ok, true);
+  assert.equal(parsed.is_asset_alert, true);
+  assert.equal(parsed.account_code, '244100');
+
+  const bankSample = `BANQUE ATLANTIQUE\nPage\n1 / 9\nPage\n2 / 9\nPage\n4 / 9\nPage\n6 / 9`;
+  const bank = parseBankStatementText(bankSample, 4, 'baci.pdf');
+  assert.equal(bank.pages_expected, 9);
+  assert.ok(bank.missing_pages.includes(5));
+
+  assert.equal(
+    numberToFrenchWords(4850000),
+    'Quatre millions huit cent cinquante mille Francs CFA',
+  );
+
+  const sampleLetter = {
+    reference: '008/2026',
+    cabinet_name: 'EXPERTIZ POOL',
+    cabinet_network: 'Membre du réseau Empacta',
+    brand_color: '#0369A1',
+    signatory_name: 'Lassana Ouédraogo',
+    signatory_title: 'Associé, Manager technique',
+    signatory_ref: 'N° lo/aa/08/2026',
+    client_name: 'DISMA-CI',
+    client_subtitle: 'Leader de la distribution alimentaire',
+    legal_form: 'S.A',
+    director_name: 'M. Koné',
+    director_title: 'PDG',
+    activity_sector: 'Commerce & Distribution',
+    missions: [
+      { label: 'Tenue comptable', monthly: 300000, annual: 3600000 },
+      { label: 'Élaboration du bilan', monthly: 0, annual: 1000000 },
+    ],
+    total_annual: 4600000,
+    effective_date: '2026-08-01',
+  };
+  // Minimal valid 1x1 PNG buffer
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const logoAsset = { data: tinyPng, mime_type: 'image/png' };
+
+  const docxBuf = await buildMissionLetterDocx(sampleLetter, logoAsset);
+  assert.ok(Buffer.isBuffer(docxBuf) && docxBuf.length > 4000);
+  assert.equal(docxBuf.subarray(0, 2).toString('utf8'), 'PK');
+
+  const pdfBuf = await buildMissionLetterPdf(sampleLetter, logoAsset);
+  assert.ok(Buffer.isBuffer(pdfBuf) && pdfBuf.length > 3000);
+  assert.equal(pdfBuf.subarray(0, 5).toString('utf8'), '%PDF-');
 });

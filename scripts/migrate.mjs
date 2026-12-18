@@ -22,6 +22,10 @@ try {
     ['010', '../api/migrations/010-organisation-websites.sql'],
     ['011', '../api/migrations/011-organisations-websites-guarantee.sql'],
     ['012', '../api/migrations/012-website-media.sql'],
+    ['013', '../api/migrations/013-accounting-cabinet.sql'],
+    ['014', '../api/migrations/014-accounting-sector.sql'],
+    ['015', '../api/migrations/015-mission-letter-branding.sql'],
+    ['016', '../api/migrations/016-accounting-cabinet-settings.sql'],
   ]) {
     const sql = await readFile(new URL(path, import.meta.url), 'utf8');
     const checksum = createHash('sha256').update(sql).digest('hex');
@@ -41,7 +45,7 @@ try {
   }
   await db.query('GRANT USAGE ON SCHEMA public TO koradesk_app');
   await db.query(
-    'GRANT SELECT, INSERT, UPDATE, DELETE ON users, organisations, memberships, subscriptions, sessions, projects, milestones, tickets, comments, audit_events, ticket_categories, daily_reviews, direct_messages, chat_groups, chat_group_members, chat_files, group_messages, presence_preferences, presence_sessions, notifications, ticket_time_entries, organisation_websites, website_posts, website_media TO koradesk_app',
+    'GRANT SELECT, INSERT, UPDATE, DELETE ON users, organisations, memberships, subscriptions, sessions, projects, milestones, tickets, comments, audit_events, ticket_categories, daily_reviews, direct_messages, chat_groups, chat_group_members, chat_files, group_messages, presence_preferences, presence_sessions, notifications, ticket_time_entries, organisation_websites, website_posts, website_media, mission_letters, accounting_fne_batches, accounting_fne_invoices, accounting_bank_statements, accounting_cabinet_settings TO koradesk_app',
   );
   await db.query('COMMIT');
   console.log('Migrations OK');

@@ -1,0 +1,648 @@
+export {
+  buildMissionLetterDocx,
+  buildMissionLetterPdf,
+  DEFAULT_GENERAL_CONDITIONS_TEXT,
+  LogoAsset,
+  normalizeBrandHex,
+  numberToFrenchWords,
+} from './mission-letter.generator';
+
+export type FneLineItem = {
+  ref: string;
+  designation: string;
+  amount_ht: number;
+};
+
+export type ParsedFneInvoice = {
+  filename: string;
+  invoice_number: string;
+  invoice_date: string;
+  direction: 'purchase' | 'sale';
+  supplier_name: string;
+  supplier_ncc: string;
+  client_name: string;
+  client_ncc: string;
+  payment_mode: string;
+  total_ht: number;
+  total_tva: number;
+  other_taxes: number;
+  total_ttc: number;
+  tva_category: string;
+  tva_rate: number;
+  journal_code: string;
+  account_code: string;
+  third_party_account: string;
+  is_asset_alert: boolean;
+  arithmetic_ok: boolean;
+  notes: string;
+  items: FneLineItem[];
+};
+
+export type BankOperation = {
+  index: number;
+  date: string;
+  value_date: string;
+  description: string;
+  reference: string;
+  cheque_number: string;
+  debit: number;
+  credit: number;
+  suggested_account: string;
+  stamp_duty: number;
+  category: string;
+  page?: number;
+};
+
+export type ParsedBankStatement = {
+  filename: string;
+  bank_name: string;
+  account_number: string;
+  client_name: string;
+  period_label: string;
+  pages_found: number;
+  pages_expected: number;
+  missing_pages: number[];
+  is_scanned: boolean;
+  total_debit: number;
+  total_credit: number;
+  stated_debit: number | null;
+  stated_credit: number | null;
+  closing_balance: number | null;
+  operations: BankOperation[];
+};
+
+const ASSET_KEYWORDS = [
+  'SPLIT',
+  'CLIMATISEUR',
+  'ORDINATEUR',
+  'LAPTOP',
+  'SERVEUR',
+  'IMPRIMANTE',
+  'PHOTOCOPIEUR',
+  'VEHICULE',
+  'CAMION',
+  'MOTO',
+  'GROUPE ELECTROGENE',
+  'ONDULEUR',
+  'MOBILIER',
+  'BUREAU',
+  'ARMOIRE',
+  'REFRIGERATEUR',
+  'CONGELATEUR',
+  'TELEVISEUR',
+  'PROJECTEUR',
+  'MACHINE',
+];
+
+function parseFrenchAmount(raw: string | undefined | null): number {
+  if (!raw) return 0;
+  const cleaned = raw
+    .replace(/\u00a0/g, ' ')
+    .replace(/[^0-9,.\-]/g, '')
+    .trim();
+  if (!cleaned) return 0;
+  // Handle "642,242,105.00" or "2 400 000" or "73 220" or "12,500"
+  if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(cleaned)) {
+    return Math.round(parseFloat(cleaned.replace(/,/g, '')));
+  }
+  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(cleaned)) {
+    return Math.round(parseFloat(cleaned.replace(/\./g, '').replace(',', '.')));
+  }
+  const normalized = cleaned.replace(/,/g, '.');
+  const val = parseFloat(normalized);
+  return isNaN(val) ? 0 : Math.round(val);
+}
+
+function cleanSpaces(s: string): string {
+  return (s || '').replace(/\s+/g, ' ').trim();
+}
+
+export function normalizeNcc(ncc: string | undefined | null): string {
+  return (ncc || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function buildThirdPartyAccount(prefix: '401' | '411', ncc: string, name: string): string {
+  const cleanNcc = normalizeNcc(ncc);
+  if (cleanNcc) {
+    return `${prefix}${cleanNcc.slice(0, 7)}`;
+  }
+  const slug = (name || 'TIERS').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return `${prefix}${slug || '0000'}`;
+}
+
+export function parseFneInvoiceText(
+  rawText: string,
+  filename: string,
+  dossierNcc = '',
+): ParsedFneInvoice {
+  const text = (rawText || '').replace(/\r/g, '');
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  // Split around "Client" marker so supplier NCC & client NCC never collide
+  const clientMarkerIdx = lines.findIndex((l) => /^Client$/i.test(l));
+  const headerLines = clientMarkerIdx > 0 ? lines.slice(0, clientMarkerIdx) : lines.slice(0, 20);
+  const clientLines =
+    clientMarkerIdx > 0 ? lines.slice(clientMarkerIdx, clientMarkerIdx + 10) : [];
+
+  const supplierName =
+    headerLines.find(
+      (l) =>
+        !/^(NCC|Régime|Centre|RCCM|Références|Établissement|Adresse|Nº|Mail|Nom|Date|Mode|Facture)/i.test(
+          l,
+        ),
+    ) ||
+    cleanSpaces(headerLines.find((l) => /^Établissement\s*:/i.test(l))?.split(':').slice(1).join(':') || '') ||
+    'Fournisseur inconnu';
+
+  const supplierNccMatch = headerLines.join('\n').match(/NCC\s*:\s*([A-Z0-9]+)/i);
+  const supplierNcc = normalizeNcc(supplierNccMatch?.[1] || '');
+
+  const clientBlock = clientLines.join('\n');
+  const clientNameMatch = clientBlock.match(/Nom\s*:\s*([^\n]+)/i);
+  const clientName = cleanSpaces(clientNameMatch?.[1] || '');
+  const clientNccMatch = clientBlock.match(/NCC\s*:\s*([A-Z0-9]+)/i);
+  const clientNcc = normalizeNcc(clientNccMatch?.[1] || '');
+
+  const invoiceNoMatch = text.match(/Facture\s+de\s+vente\s+N[º°o]?\s*([A-Z0-9\-]+)/i);
+  const invoiceNumber = cleanSpaces(invoiceNoMatch?.[1] || '');
+
+  const dateMatch = text.match(/Date\s+et\s+heure\s*:\s*(\d{2}\/\d{2}\/\d{4})/i);
+  let invoiceDate = '';
+  if (dateMatch?.[1]) {
+    const [dd, mm, yyyy] = dateMatch[1].split('/');
+    invoiceDate = `${yyyy}-${mm}-${dd}`;
+  }
+
+  const paymentMatch = text.match(/Mode\s+de\s+paiement\s*:\s*([^\n]+)/i);
+  const paymentMode = cleanSpaces(paymentMatch?.[1] || '');
+
+  const totalHtMatch = text.match(/TOTAL\s+HT\s*([0-9][0-9\s.,]*)/i);
+  const tvaMatch = text.match(/\nTVA\s*([0-9][0-9\s.,]*)/i);
+  const totalTtcMatch = text.match(/TOTAL\s+TTC\s*([0-9][0-9\s.,]*)/i);
+  const otherTaxesMatch = text.match(/AUTRES\s+TAXES\s*([0-9][0-9\s.,]*)/i);
+  const totalPayMatch = text.match(/TOTAL\s+A\s+PAYER\s*([0-9][0-9\s.,]*)/i);
+
+  const totalHt = parseFrenchAmount(totalHtMatch?.[1]);
+  const totalTva = parseFrenchAmount(tvaMatch?.[1]);
+  const otherTaxes = parseFrenchAmount(otherTaxesMatch?.[1]);
+  const totalTtc = parseFrenchAmount(totalPayMatch?.[1] || totalTtcMatch?.[1]);
+
+  // TVA category from RESUME DE LA FACTURE
+  let tvaCategory = 'TVA normal 18% - A';
+  let tvaRate = 18;
+  const resumeIdx = text.search(/RESUME\s+DE\s+LA\s+FACTURE/i);
+  if (resumeIdx >= 0) {
+    const resumeSlice = text.slice(resumeIdx);
+    const catMatch = resumeSlice.match(/(TVA[^\n]*?-\s*[A-Z])/i);
+    if (catMatch?.[1]) {
+      tvaCategory = cleanSpaces(catMatch[1]);
+    }
+    const rateMatch = resumeSlice.match(/(\d{1,2}(?:[.,]\d{1,2})?)%/);
+    if (rateMatch?.[1]) {
+      tvaRate = parseFloat(rateMatch[1].replace(',', '.'));
+    } else if (/00,00%|exo/i.test(tvaCategory)) {
+      tvaRate = 0;
+    }
+  } else if (totalTva === 0) {
+    tvaCategory = 'Exonéré 0%';
+    tvaRate = 0;
+  }
+
+  // Extract product lines roughly between table header and TOTAL HT
+  const items: FneLineItem[] = [];
+  const tableStart = text.search(/Montant\s+HT/i);
+  const tableEnd = text.search(/TOTAL\s+HT/i);
+  const tableBody =
+    tableStart >= 0 && tableEnd > tableStart ? text.slice(tableStart + 10, tableEnd).trim() : '';
+  if (tableBody) {
+    const chunks = tableBody.split(/\n(?=[A-Z0-9_\-]{3,})/);
+    for (const chunk of chunks) {
+      const compact = cleanSpaces(chunk);
+      if (compact.length < 6) continue;
+      const amtMatch = compact.match(/([0-9]{1,3}(?:\s[0-9]{3})+|[0-9]{4,})$/);
+      items.push({
+        ref: compact.split(' ')[0].slice(0, 24),
+        designation: compact.slice(0, 140),
+        amount_ht: amtMatch ? parseFrenchAmount(amtMatch[1]) : 0,
+      });
+    }
+  }
+
+  // Determine direction (purchase vs sale) using dossier NCC
+  const cleanDossierNcc = normalizeNcc(dossierNcc);
+  let direction: 'purchase' | 'sale' = 'purchase';
+  if (cleanDossierNcc) {
+    if (supplierNcc && supplierNcc === cleanDossierNcc) {
+      direction = 'sale';
+    } else if (clientNcc && clientNcc === cleanDossierNcc) {
+      direction = 'purchase';
+    }
+  }
+
+  // Detect potential fixed asset (immobilisation)
+  const upperBody = (tableBody + ' ' + supplierName).toUpperCase();
+  const matchedAsset = ASSET_KEYWORDS.find((kw) => upperBody.includes(kw));
+  const isAssetAlert = direction === 'purchase' && Boolean(matchedAsset);
+
+  const journalCode = direction === 'sale' ? 'VTES' : 'ACHT';
+  let accountCode =
+    direction === 'sale' ? (tvaRate === 0 ? '701101' : '701100') : '601100';
+  if (isAssetAlert) {
+    accountCode = /VEHICULE|CAMION|MOTO/.test(matchedAsset || '')
+      ? '245100'
+      : /ORDINATEUR|LAPTOP|SERVEUR|IMPRIMANTE/.test(matchedAsset || '')
+        ? '244200'
+        : '244100';
+  }
+  const thirdPartyAccount =
+    direction === 'sale'
+      ? buildThirdPartyAccount('411', clientNcc, clientName)
+      : buildThirdPartyAccount('401', supplierNcc, supplierName);
+
+  const arithmeticOk =
+    totalTtc > 0 && Math.abs(totalHt + totalTva + otherTaxes - totalTtc) <= 2;
+
+  const notes: string[] = [];
+  if (isAssetAlert) notes.push(`Immobilisation potentielle (${matchedAsset}) — vérifier compte 24x`);
+  if (!arithmeticOk) notes.push('Écart arithmétique détecté entre HT + TVA et Total à payer');
+  if (tvaRate === 0) notes.push('Opération exonérée / TVA 0 %');
+
+  return {
+    filename,
+    invoice_number: invoiceNumber,
+    invoice_date: invoiceDate,
+    direction,
+    supplier_name: cleanSpaces(supplierName),
+    supplier_ncc: supplierNcc,
+    client_name: clientName,
+    client_ncc: clientNcc,
+    payment_mode: paymentMode,
+    total_ht: totalHt,
+    total_tva: totalTva,
+    other_taxes: otherTaxes,
+    total_ttc: totalTtc,
+    tva_category: tvaCategory,
+    tva_rate: tvaRate,
+    journal_code: journalCode,
+    account_code: accountCode,
+    third_party_account: thirdPartyAccount,
+    is_asset_alert: isAssetAlert,
+    arithmetic_ok: arithmeticOk,
+    notes: notes.join(' · '),
+    items,
+  };
+}
+
+export function suggestBankLedgerAccount(bankName: string | undefined | null): string {
+  const upper = (bankName || '').toUpperCase();
+  if (/NSIA/.test(upper)) return '521102';
+  if (/ORABANK/.test(upper)) return '521103';
+  if (/BGFI/.test(upper)) return '521104';
+  if (/SGCI|SOCIETE\s+GENERALE/.test(upper)) return '521105';
+  return '521100';
+}
+
+function suggestBankAccount(description: string, isDebit: boolean): { account: string; category: string; stampDuty: number } {
+  const upper = (description || '').toUpperCase();
+  const hasStamp = /100\s*F\s*TIMBRE|TIMBRE/.test(upper);
+  if (/TAXE\s+DUE|TOB|TVA/.test(upper)) {
+    return { account: '445400', category: 'TOB / Taxe bancaire', stampDuty: 0 };
+  }
+  if (/CHQ\s+IMPAYE|EFFET|IMPAYE/.test(upper)) {
+    return { account: '631200', category: 'Frais sur effets / chèques impayés', stampDuty: 0 };
+  }
+  if (/FRAIS\s+TENUE|COMMISSION|AGIOS|DEBIT\s+DIVERS/.test(upper)) {
+    return { account: '631800', category: 'Frais & commissions bancaires', stampDuty: 0 };
+  }
+  if (/PAIEMENT\s+CHEQUE|CHQ|CHEQUE/.test(upper) && isDebit) {
+    return { account: '401100', category: 'Règlement fournisseur (chèque)', stampDuty: 0 };
+  }
+  if (/REMISE\s+CHEQUE|VERSEMENT|VIREMENT\s+RECU|VIR\s+RECU|CREDIT\s+DIVERS/.test(upper) && !isDebit) {
+    return {
+      account: '411100',
+      category: hasStamp ? 'Versement client (dont 100 F timbre)' : 'Encaissement client',
+      stampDuty: hasStamp ? 100 : 0,
+    };
+  }
+  if (/CNPS/.test(upper)) return { account: '431300', category: 'CNPS / Social', stampDuty: 0 };
+  if (/DGI|IMPOT/.test(upper)) return { account: '442000', category: 'Impôts & Taxes (DGI)', stampDuty: 0 };
+  if (/CIE/.test(upper)) return { account: '605200', category: 'Électricité (CIE)', stampDuty: 0 };
+  if (/SODECI/.test(upper)) return { account: '605100', category: 'Eau (SODECI)', stampDuty: 0 };
+  return {
+    account: isDebit ? '401100' : '411100',
+    category: isDebit ? 'Décaissement' : 'Encaissement',
+    stampDuty: hasStamp ? 100 : 0,
+  };
+}
+
+function normalizeBankDate(raw: string): string {
+  const clean = cleanSpaces(raw).toUpperCase();
+  // DD/MM/YYYY
+  const dmy = clean.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+  // YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  // DD MMM YY (ex: 01 SEP 26)
+  const months: Record<string, string> = {
+    JAN: '01', FEV: '02', FEB: '02', MAR: '03', AVR: '04', APR: '04',
+    MAI: '05', MAY: '05', JUN: '06', JUI: '06', JUL: '07', AOU: '08', AUG: '08',
+    SEP: '09', OCT: '10', NOV: '11', DEC: '12',
+  };
+  const m = clean.match(/(\d{1,2})\s+([A-Z]{3})\s+(\d{2,4})/);
+  if (m && months[m[2]]) {
+    const year = m[3].length === 2 ? `20${m[3]}` : m[3];
+    return `${year}-${months[m[2]]}-${m[1].padStart(2, '0')}`;
+  }
+  return clean;
+}
+
+export function parseBankStatementText(
+  rawText: string,
+  numPages: number,
+  filename: string,
+): ParsedBankStatement {
+  const text = (rawText || '').replace(/\r/g, '');
+
+  // Detect Bank Name
+  let bankName = 'Banque non identifiée';
+  if (/BANQUE\s+ATLANTIQUE|BACI/i.test(text)) bankName = 'Banque Atlantique Côte d’Ivoire (BACI)';
+  else if (/SGBCI|SOCIETE\s+GENERALE/i.test(text)) bankName = 'Société Générale CI (SGCI)';
+  else if (/NSIA\s+BANQUE/i.test(text)) bankName = 'NSIA Banque CI';
+  else if (/ECOBANK/i.test(text)) bankName = 'Ecobank Côte d’Ivoire';
+  else if (/CORIS\s+BANK/i.test(text)) bankName = 'Coris Bank International CI';
+  else if (/SIB\b|SOCIETE\s+IVOIRIENNE\s+DE\s+BANQUE/i.test(text)) bankName = 'SIB';
+  else if (/BNI\b|BANQUE\s+NATIONALE/i.test(text)) bankName = 'BNI';
+  else if (/UBA\b/i.test(text)) bankName = 'UBA Côte d’Ivoire';
+
+  const accountMatch = text.match(/\b(\d{10,16})\b/);
+  const accountNumber = accountMatch?.[1] || '';
+
+  const clientMatch = text.match(/CLIEN[TÏ]\s*\n+([A-Z0-9\s\-&'.]{3,60})/i);
+  const clientName = cleanSpaces(clientMatch?.[1] || '');
+
+  const periodMatch = text.match(/(\d{2}\s+[A-Z]{3}\s+\d{4})\s+(?:Au\s+)?(\d{2}\s+[A-Z]{3}\s+\d{4})/i);
+  const periodLabel = periodMatch
+    ? `${periodMatch[1]} → ${periodMatch[2]}`
+    : (text.match(/\d{2}\s+(?:JAN|FEV|MAR|AVR|MAI|JUN|JUL|AOU|SEP|OCT|NOV|DEC)\s+\d{4}/i)?.[0] || '');
+
+  // Detect Page X / Y markers (handles both clean "4 / 9" and noisy OCR like "419", "7 t9", "219")
+  const foundPages = new Set<number>();
+  let expectedPages = numPages;
+  const pageBlocks = [...text.matchAll(/Page[\s\S]{0,80}?(\d{1,3})\s*(?:\/|l|t|I|\|)\s*(\d{1,3})/gi)];
+  for (const m of pageBlocks) {
+    const p = parseInt(m[1], 10);
+    const total = parseInt(m[2], 10);
+    if (p >= 1 && total >= p && total <= 300) {
+      foundPages.add(p);
+      if (total > expectedPages) expectedPages = total;
+    }
+  }
+  // OCR fallback for "119", "21901 sEP", "319", "419", "619", "819", "919" where "/" was read as "1"
+  const noisyBlocks = [...text.matchAll(/Page[\s\S]{0,80}?\n([1-9])1([1-9])(?=\s|$|\d{2}\s+[a-zA-Z])/gi)];
+  for (const m of noisyBlocks) {
+    const p = parseInt(m[1], 10);
+    const total = parseInt(m[2], 10);
+    if (p >= 1 && total >= p && total <= 9) {
+      foundPages.add(p);
+      if (total > expectedPages) expectedPages = total;
+    }
+  }
+
+  const missingPages: number[] = [];
+  if (foundPages.size >= 2 && expectedPages > foundPages.size) {
+    for (let i = 1; i <= expectedPages; i++) {
+      if (!foundPages.has(i)) missingPages.push(i);
+    }
+  }
+
+  // Detect stated summary totals at the bottom of the statement (handles OCR noise like "Monlanl Déblté", ".OO", ".@")
+  let statedDebit: number | null = null;
+  let statedCredit: number | null = null;
+  let closingBalance: number | null = null;
+  const summaryMatch = text.match(
+    /M[o0]n[tl]an[tl][\s\S]{0,160}?(\d[\d,.O@]{5,20})\s+(\d[\d,.O@]{5,20})\s+(\d[\d,.O@]{4,20})/i,
+  );
+  if (summaryMatch) {
+    const cleanAmt = (s: string) =>
+      parseFrenchAmount(s.replace(/O/g, '0').replace(/@/g, '00'));
+    const d = cleanAmt(summaryMatch[1]);
+    const c = cleanAmt(summaryMatch[2]);
+    const s = cleanAmt(summaryMatch[3]);
+    if (d > 0) statedDebit = d;
+    if (c > 0) statedCredit = c;
+    if (s > 0) closingBalance = s;
+  }
+
+  // Detect whether PDF looks like an OCR'd scan vs clean digital extract
+  const isScanned = /CLIENÏ|Monlanl|sEP|qôô|B,BOO|\/ercompnf/i.test(text) || missingPages.length > 0;
+
+  // Parse operations cleanly from lines (works well on digital statements & best-effort on scanned)
+  const operations: BankOperation[] = [];
+  const linePattern =
+    /\b(\d{2}\s+(?:JAN|FEV|FEB|MAR|AVR|APR|MAI|MAY|JUN|JUL|AOU|AUG|SEP|OCT|NOV|DEC)\s+\d{2}|\d{2}\/\d{2}\/\d{4})\b/gi;
+  const refPattern = /\b([FT]T\d{5}[A-Z0-9]{4,8}|TDC\d{5,8}|\d{12}-\d{8})\b/g;
+
+  const matches = [...text.matchAll(refPattern)];
+  for (let i = 0; i < matches.length; i++) {
+    const ref = matches[i][1];
+    const pos = matches[i].index ?? 0;
+    const before = text.slice(Math.max(0, pos - 260), pos);
+    const after = text.slice(pos + ref.length, pos + ref.length + 180);
+
+    const dateHits = [...before.matchAll(linePattern)];
+    const opDate = dateHits.length ? normalizeBankDate(dateHits[dateHits.length - 1][1]) : '';
+    const valHits = [...after.matchAll(linePattern)];
+    const valDate = valHits.length ? normalizeBankDate(valHits[0][1]) : opDate;
+
+    // Extract description snippet
+    const descLines = before
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 2 && !/^(Date|Description|Référence|Débit|Crédit|\d{2}\s+[A-Z]{3})/i.test(l))
+      .slice(-2);
+    const description = cleanSpaces(descLines.join(' — ')) || `Opération ${ref}`;
+
+    const chequeMatch = description.match(/(?:Cheque|Chq|N)\s*[:.]?\s*0*([0-9]{4,8})/i);
+    const chequeNumber = chequeMatch?.[1] || '';
+
+    const amountMatch = after.match(/\b(\d{1,3}(?:[,\s]\d{3})+(?:\.\d{2})?)\b/);
+    const amount = amountMatch ? parseFrenchAmount(amountMatch[1]) : 0;
+
+    const isDebit =
+      /PAIEMENT|FRAIS|COMMISSION|TAXE|DEBIT\s+DIVERS/i.test(description) ||
+      (ref.startsWith('FT') && /PAIEMENT|CHEQUE/i.test(description) && !/REMISE|VIREMENT\s+RECU/i.test(description));
+
+    const suggestion = suggestBankAccount(description, isDebit);
+    operations.push({
+      index: i + 1,
+      date: opDate,
+      value_date: valDate,
+      description,
+      reference: ref,
+      cheque_number: chequeNumber,
+      debit: isDebit ? amount : 0,
+      credit: isDebit ? 0 : amount,
+      suggested_account: suggestion.account,
+      stamp_duty: suggestion.stampDuty,
+      category: suggestion.category,
+    });
+  }
+
+  const totalDebit = operations.reduce((s, o) => s + (o.debit || 0), 0);
+  const totalCredit = operations.reduce((s, o) => s + (o.credit || 0), 0);
+
+  return {
+    filename,
+    bank_name: bankName,
+    account_number: accountNumber,
+    client_name: clientName,
+    period_label: periodLabel,
+    pages_found: foundPages.size || numPages,
+    pages_expected: expectedPages,
+    missing_pages: missingPages,
+    is_scanned: isScanned,
+    total_debit: totalDebit,
+    total_credit: totalCredit,
+    stated_debit: statedDebit,
+    stated_credit: statedCredit,
+    closing_balance: closingBalance,
+    operations,
+  };
+}
+
+export function parseBankStatementCsv(csvText: string, filename: string): ParsedBankStatement {
+  const lines = (csvText || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (!lines.length) {
+    return {
+      filename,
+      bank_name: 'Import CSV',
+      account_number: '',
+      client_name: '',
+      period_label: '',
+      pages_found: 1,
+      pages_expected: 1,
+      missing_pages: [],
+      is_scanned: false,
+      total_debit: 0,
+      total_credit: 0,
+      stated_debit: null,
+      stated_credit: null,
+      closing_balance: null,
+      operations: [],
+    };
+  }
+  const sep = lines[0].includes(';') ? ';' : ',';
+  const splitRow = (line: string) =>
+    line.split(sep).map((c) => c.replace(/^"|"$/g, '').trim());
+
+  const headers = splitRow(lines[0]).map((h) => h.toLowerCase());
+  const dateIdx = headers.findIndex((h) => h.includes('date'));
+  const descIdx = headers.findIndex((h) => h.includes('libell') || h.includes('desc') || h.includes('op'));
+  const refIdx = headers.findIndex((h) => h.includes('ref') || h.includes('pi') || h.includes('ch'));
+  const debitIdx = headers.findIndex((h) => h.includes('deb') || h.includes('déb'));
+  const creditIdx = headers.findIndex((h) => h.includes('cred') || h.includes('créd'));
+
+  const startRow = dateIdx >= 0 || descIdx >= 0 ? 1 : 0;
+  const operations: BankOperation[] = [];
+  for (let i = startRow; i < lines.length; i++) {
+    const cols = splitRow(lines[i]);
+    if (cols.length < 3) continue;
+    const date = normalizeBankDate(cols[dateIdx >= 0 ? dateIdx : 0] || '');
+    const description = cols[descIdx >= 0 ? descIdx : 1] || `Ligne ${i}`;
+    const reference = refIdx >= 0 ? cols[refIdx] || '' : '';
+    const debit = parseFrenchAmount(cols[debitIdx >= 0 ? debitIdx : Math.max(2, cols.length - 2)]);
+    const credit = parseFrenchAmount(cols[creditIdx >= 0 ? creditIdx : Math.max(3, cols.length - 1)]);
+    if (!debit && !credit) continue;
+    const chequeMatch = (description + ' ' + reference).match(/(?:Cheque|Chq|N)\s*[:.]?\s*0*([0-9]{4,8})/i);
+    const suggestion = suggestBankAccount(description, debit > 0);
+    operations.push({
+      index: operations.length + 1,
+      date,
+      value_date: date,
+      description,
+      reference,
+      cheque_number: chequeMatch?.[1] || '',
+      debit,
+      credit,
+      suggested_account: suggestion.account,
+      stamp_duty: suggestion.stampDuty,
+      category: suggestion.category,
+    });
+  }
+
+  return {
+    filename,
+    bank_name: 'Import CSV / E-Banking',
+    account_number: '',
+    client_name: '',
+    period_label:
+      operations.length > 0
+        ? `${operations[0].date} → ${operations[operations.length - 1].date}`
+        : '',
+    pages_found: 1,
+    pages_expected: 1,
+    missing_pages: [],
+    is_scanned: false,
+    total_debit: operations.reduce((s, o) => s + o.debit, 0),
+    total_credit: operations.reduce((s, o) => s + o.credit, 0),
+    stated_debit: null,
+    stated_credit: null,
+    closing_balance: null,
+    operations,
+  };
+}
+
+export function reconcileBankWithLedger(bankOps: BankOperation[], ledgerCsv: string) {
+  const parsedLedger = parseBankStatementCsv(ledgerCsv, 'grand-livre.csv').operations;
+  const usedLedger = new Set<number>();
+  const matched: any[] = [];
+  const bankOnly: any[] = [];
+
+  for (const b of bankOps) {
+    const bAmt = b.debit > 0 ? b.debit : b.credit;
+    const bIsDebit = b.debit > 0;
+    // In accounting (521), bank debit = accounting credit, and vice-versa; also accept same-side match if user exported same sign
+    let matchIdx = -1;
+    for (let j = 0; j < parsedLedger.length; j++) {
+      if (usedLedger.has(j)) continue;
+      const l = parsedLedger[j];
+      const lAmt = l.debit > 0 ? l.debit : l.credit;
+      if (lAmt !== bAmt) continue;
+      const chequeMatches =
+        b.cheque_number && l.cheque_number && b.cheque_number === l.cheque_number;
+      const oppositeSide = (bIsDebit && l.credit === bAmt) || (!bIsDebit && l.debit === bAmt);
+      if (chequeMatches || oppositeSide || lAmt === bAmt) {
+        matchIdx = j;
+        break;
+      }
+    }
+    if (matchIdx >= 0) {
+      usedLedger.add(matchIdx);
+      matched.push({
+        bank: b,
+        ledger: parsedLedger[matchIdx],
+      });
+    } else {
+      bankOnly.push(b);
+    }
+  }
+
+  const ledgerOnly = parsedLedger.filter((_, idx) => !usedLedger.has(idx));
+  return {
+    matched_count: matched.length,
+    bank_only_count: bankOnly.length,
+    ledger_only_count: ledgerOnly.length,
+    matched: matched.slice(0, 200),
+    bank_only: bankOnly.slice(0, 200),
+    ledger_only: ledgerOnly.slice(0, 200),
+  };
+}
+

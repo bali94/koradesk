@@ -1,4 +1,5 @@
 import { Component, inject, OnInit } from '@angular/core';
+import { AccountingComponent } from '../features/accounting/accounting.component';
 import { AuthComponent } from '../features/auth/auth.component';
 import { BillingComponent } from '../features/billing/billing.component';
 import { CategoriesComponent } from '../features/categories/categories.component';
@@ -27,6 +28,7 @@ import { WorkspaceState } from './workspace.state';
     BillingComponent,
     OperatorComponent,
     WebsiteComponent,
+    AccountingComponent,
   ],
   templateUrl: './workspace.component.html',
 })

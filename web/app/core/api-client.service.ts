@@ -32,7 +32,17 @@ export class ApiClient {
             body: multipart ? body : JSON.stringify(body),
           }),
     });
-    if (response.ok && (path.startsWith('chat/files/') || path.includes('/file')))
+    const contentType = response.headers?.get?.('content-type') || '';
+    if (
+      response.ok &&
+      (path.startsWith('chat/files/') ||
+        path.includes('/file') ||
+        path.includes('/docx') ||
+        path.includes('/pdf') ||
+        path.includes('/export') ||
+        contentType.includes('application/pdf') ||
+        contentType.includes('application/octet-stream'))
+    )
       return response.blob();
     const data = await response.json().catch(() => ({
       message: 'Réponse du serveur indisponible',

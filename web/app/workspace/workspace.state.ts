@@ -161,6 +161,8 @@ export class WorkspaceState {
         return '🏷️';
       case 'Site Vitrine':
         return '🌐';
+      case 'Cabinet':
+        return '💼';
       case 'Abonnement':
         return '💳';
       case 'Administration':
@@ -195,6 +197,9 @@ export class WorkspaceState {
   get canManage() {
     return ['admin', 'manager'].includes(this.role);
   }
+  get isAccountingOrg(): boolean {
+    return this.orgs.find((o) => o.id === this.orgId)?.sector === 'accounting';
+  }
   get assignableMembers() {
     return this.members.filter((m) => m.role !== 'requester');
   }
@@ -203,6 +208,7 @@ export class WorkspaceState {
     if (this.role === 'requester') return ['Tickets'];
     return [
       ...(this.canManage ? ['Tableau de bord'] : []),
+      ...(this.isAccountingOrg ? ['Cabinet'] : []),
       'Tickets',
       'Board',
       'Projets',

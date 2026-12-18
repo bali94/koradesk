@@ -14,6 +14,7 @@ import { ReviewModule } from './features/review/review.module';
 import { TicketModule } from './features/ticket/ticket.module';
 import { DevModule } from './features/dev/dev.module';
 import { WebsiteModule } from './features/website/website.module';
+import { AccountingModule } from './features/accounting/accounting.module';
 @Module({
   imports: [
     CoreModule,
@@ -30,6 +31,7 @@ import { WebsiteModule } from './features/website/website.module';
     HealthModule,
     MemberModule,
     WebsiteModule,
+    AccountingModule,
     DevModule,
   ],
 })

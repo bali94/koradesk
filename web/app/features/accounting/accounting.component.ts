@@ -1,0 +1,971 @@
+import { DatePipe } from '@angular/common';
+import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { WorkspaceState } from '../../workspace/workspace.state';
+
+type MissionRow = {
+  label: string;
+  monthly: number;
+  annual: number;
+};
+
+const SECTOR_PRESETS: Record<string, { specificities: string; controls: string }> = {
+  'Immobilier & Aménagement Foncier': {
+    specificities:
+      '• Traitement des purges coutumières (dotations) : inscription à l’actif sur la base des conventions signées et enregistrées.\n• Capitalisation des travaux d’aménagement (VRD, voirie, réseaux, terrassement) : neutralisation annuelle de l’exhaustivité des charges engagées.\n• Dation en paiement : suivi juridique et fiscal des transferts de parcelles viabilisées en rémunération des prestations.',
+    controls:
+      '• Conventions d’aménagement originales signées avec les autorités coutumières et enregistrées.\n• Procès-verbaux de palabres ou arrêtés de lotissement approuvés par le Ministère de la Construction et de l’Urbanisme.\n• Pistes d’audit financières strictes pour le versement des purges (chèques, virements, reçus de caisse dûment signés).',
+  },
+  'Commerce & Distribution': {
+    specificities:
+      '• Suivi mensuel des factures normalisées électroniques (FNE DGI) achats et ventes avec ventilation TVA 18 % et opérations exonérées.\n• Contrôle des marges commerciales, valorisation des stocks (CMP / FIFO) et suivi des créances clients / fournisseurs.\n• Gestion des retenues à la source (AIRSI) et déclarations fiscales mensuelles (TVA, ITS, CNPS).',
+    controls:
+      '• Conservation obligatoire de toutes les factures normalisées FNE comportant le NCC et le QR Code DGI.\n• Justification stricte des mouvements de caisse et remises bancaires avec pièces numérotées.\n• Inventaire physique annuel des stocks certifié par la direction.',
+  },
+  'BTP & Génie Civil': {
+    specificities:
+      '• Comptabilisation des chantiers à l’avancement selon le SYSCOHADA révisé (factures à établir, retenues de garantie, avances de démarrage).\n• Suivi analytique par chantier : matériaux, sous-traitance, main-d’œuvre et amortissement des engins.\n• Vigilance fiscale sur les retenues BNC / sous-traitants et les attestations de régularité fiscale.',
+    controls:
+      '• Décomptes de travaux validés par les maîtres d’ouvrage et contrats de sous-traitance enregistrés.\n• Justificatifs des cautions bancaires et retenues de garantie.\n• Pointage mensuel des équipes de chantier et feuilles de présence signées.',
+  },
+  'Services & Conseil': {
+    specificities:
+      '• Suivi de la facturation d’honoraires normalisés (FNE) et cut-off de fin d’exercice (produits constatés d’avance / factures à établir).\n• Maîtrise des charges sociales (ITS, CNPS, FDFP) et déclarations fiscales périodiques.\n• Optimisation du suivi des frais généraux et des immobilisations informatiques.',
+    controls:
+      '• Contrats clients et bons de commande validés pour chaque prestation facturée.\n• Justificatifs conformes FNE pour toute charge déductible.\n• Rapprochement bancaire mensuel systématique avant le 10 du mois suivant.',
+  },
+};
+
+@Component({
+  selector: 'kora-accounting-page',
+  standalone: true,
+  imports: [DatePipe],
+  templateUrl: './accounting.component.html',
+})
+export class AccountingComponent implements OnInit {
+  readonly vm = inject(WorkspaceState);
+  private readonly cdr = inject(ChangeDetectorRef);
+
+  activeTab: 'letters' | 'fne' | 'bank' = 'letters';
+  busy = false;
+  error = '';
+  notice = '';
+  private lettersLoaded = false;
+  private fneLoaded = false;
+  private bankLoaded = false;
+
+  private sync() {
+    try {
+      this.cdr.detectChanges();
+    } catch {
+      // Ignore if view already destroyed
+    }
+  }
+
+  /* --- 1. Lettres de mission --- */
+  letters: any[] = [];
+  lettersTotal = 0;
+  lettersPage = 1;
+  readonly lettersPageSize = 10;
+  showLetterForm = false;
+  showCabinetSettings = false;
+  showGeneralConditions = false;
+  savingSettings = false;
+  editingLetterId: string | null = null;
+  editingLetterRef = '';
+
+  sectorPresetKeys = Object.keys(SECTOR_PRESETS);
+
+  defaultGeneralConditions = '';
+  draftReference = '';
+  draftCabinetName = '';
+  draftCabinetNetwork = 'Membre du réseau Empacta';
+  draftBrandColor = '#0369A1';
+  draftSignatoryName = '';
+  draftSignatoryTitle = 'Associé, Manager technique';
+  draftSignatoryRef = '';
+  draftLogoMediaId: string | null = null;
+  draftLogoUrl = '';
+  logoDragOver = false;
+  uploadingLogo = false;
+
+  draftClientName = '';
+  draftClientSubtitle = '';
+  draftLegalForm = 'SARL';
+  draftClientNcc = '';
+  draftClientRccm = '';
+  draftClientAddress = 'Abidjan, Côte d’Ivoire';
+  draftDirectorTitle = 'Président Directeur Général';
+  draftDirectorName = '';
+  draftSector = 'Immobilier & Aménagement Foncier';
+  draftActivityDesc = '';
+  draftEffectiveDate = new Date().toISOString().slice(0, 10);
+  draftSpecificities = SECTOR_PRESETS['Immobilier & Aménagement Foncier'].specificities;
+  draftControls = SECTOR_PRESETS['Immobilier & Aménagement Foncier'].controls;
+  draftGeneralConditions = '';
+  draftMissions: MissionRow[] = [
+    {
+      label: 'Tenue générale de la comptabilité, rapprochements bancaires et déclarations fiscales & sociales',
+      monthly: 300000,
+      annual: 3600000,
+    },
+    { label: 'Élaboration et présentation des états financiers annuels (Bilan SYSCOHADA)', monthly: 0, annual: 1000000 },
+    { label: 'Rédaction du procès-verbal d’Assemblée Générale (PV d’AG)', monthly: 0, annual: 250000 },
+  ];
+
+  /* --- 2. Factures FNE --- */
+  fneBatches: any[] = [];
+  fneBatchesTotal = 0;
+  fneBatchesPage = 1;
+  selectedFneBatch: any = null;
+  fneInvoices: any[] = [];
+  fneInvoicesTotal = 0;
+  fneInvoicesPage = 1;
+  fneDossierName = 'DISMA-CI';
+  fneDossierNcc = '0601425B';
+  selectedFneFiles: File[] = [];
+  fneDragOver = false;
+
+  /* --- 3. Relevés Bancaires --- */
+  bankStatements: any[] = [];
+  bankTotal = 0;
+  bankPage = 1;
+  selectedStatement: any = null;
+  bankOpsPage = 1;
+  readonly bankOpsPageSize = 15;
+  bankDossierName = 'CODIPAD SARL';
+  selectedBankFile: File | null = null;
+  bankDragOver = false;
+  reconcileDragOver = false;
+  reconciling = false;
+
+  ngOnInit() {
+    this.draftCabinetName = this.vm.currentOrgName;
+    void Promise.all([this.loadLetterDefaults(), this.loadLetters(1)]);
+  }
+
+  async loadLetterDefaults() {
+    try {
+      const data = await this.vm.api('accounting/mission-letters/defaults');
+      this.defaultGeneralConditions = data.default_general_conditions || '';
+      const b = data.latest_branding || {};
+      if (!this.editingLetterId) {
+        if (b.cabinet_name) this.draftCabinetName = b.cabinet_name;
+        if (b.cabinet_network !== undefined) this.draftCabinetNetwork = b.cabinet_network;
+        if (b.signatory_name) this.draftSignatoryName = b.signatory_name;
+        if (b.signatory_title) this.draftSignatoryTitle = b.signatory_title;
+        if (b.signatory_ref) this.draftSignatoryRef = b.signatory_ref;
+        if (b.brand_color) this.draftBrandColor = b.brand_color;
+        if (b.logo_media_id) {
+          this.draftLogoMediaId = b.logo_media_id;
+          this.draftLogoUrl = b.logo_url || `/api/website/media/${b.logo_media_id}`;
+        }
+        this.draftGeneralConditions = b.general_conditions || this.defaultGeneralConditions;
+      }
+      this.sync();
+    } catch {
+      // Non-blocking fallback
+    }
+  }
+
+  selectSubTab(tab: 'letters' | 'fne' | 'bank') {
+    this.activeTab = tab;
+    this.error = '';
+    this.notice = '';
+    if (tab === 'letters' && !this.lettersLoaded) void this.loadLetters(this.lettersPage);
+    else if (tab === 'fne' && !this.fneLoaded) void this.loadFneBatches(this.fneBatchesPage);
+    else if (tab === 'bank' && !this.bankLoaded) void this.loadBankStatements(this.bankPage);
+    this.sync();
+  }
+
+  formatFcfa(n: number | string | null | undefined): string {
+    const val = Math.round(Number(n) || 0);
+    return val.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' FCFA';
+  }
+
+  get draftTotalAnnual(): number {
+    return this.draftMissions.reduce((sum, m) => sum + (Number(m.annual) || 0), 0);
+  }
+
+  toggleNewLetterForm() {
+    if (this.showLetterForm) {
+      this.showLetterForm = false;
+      this.editingLetterId = null;
+      this.editingLetterRef = '';
+      return;
+    }
+    this.editingLetterId = null;
+    this.editingLetterRef = '';
+    this.draftReference = '';
+    this.draftClientName = '';
+    this.draftClientSubtitle = '';
+    this.draftClientNcc = '';
+    this.draftClientRccm = '';
+    this.draftDirectorName = '';
+    if (!this.draftGeneralConditions && this.defaultGeneralConditions) {
+      this.draftGeneralConditions = this.defaultGeneralConditions;
+    }
+    this.showLetterForm = true;
+  }
+
+  async startEditLetter(letter: any) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const full = await this.vm.api(`accounting/mission-letters/${letter.id}`);
+      this.populateDraftFromLetter(full, false);
+      this.editingLetterId = full.id;
+      this.editingLetterRef = full.reference || '';
+      this.draftReference = full.reference || '';
+      this.showLetterForm = true;
+      this.notice = `Modification de la lettre N° ${full.reference} (${full.client_name}).`;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger cette lettre.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async duplicateLetter(letter: any) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const full = await this.vm.api(`accounting/mission-letters/${letter.id}`);
+      this.populateDraftFromLetter(full, true);
+      this.editingLetterId = null;
+      this.editingLetterRef = '';
+      this.draftReference = '';
+      this.showLetterForm = true;
+      this.notice = `Modèle dupliqué depuis la lettre N° ${full.reference}. Saisissez le nouveau client et enregistrez.`;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de dupliquer cette lettre.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  private populateDraftFromLetter(letter: any, forDuplicate: boolean) {
+    this.draftCabinetName = letter.cabinet_name || this.vm.currentOrgName;
+    this.draftCabinetNetwork = letter.cabinet_network || '';
+    this.draftBrandColor = letter.brand_color || '#0369A1';
+    this.draftSignatoryName = letter.signatory_name || '';
+    this.draftSignatoryTitle = letter.signatory_title || 'Associé, Manager technique';
+    this.draftSignatoryRef = letter.signatory_ref || '';
+    this.draftLogoMediaId = letter.logo_media_id || this.draftLogoMediaId || null;
+    this.draftLogoUrl = this.draftLogoMediaId ? `/api/website/media/${this.draftLogoMediaId}` : '';
+
+    this.draftLegalForm = letter.legal_form || 'SARL';
+    this.draftClientAddress = letter.client_address || 'Abidjan, Côte d’Ivoire';
+    this.draftDirectorTitle = letter.director_title || 'Président Directeur Général';
+    this.draftSector = letter.activity_sector || 'Immobilier & Aménagement Foncier';
+    this.draftActivityDesc = forDuplicate ? '' : letter.activity_description || '';
+    this.draftClientName = forDuplicate ? '' : letter.client_name || '';
+    this.draftClientSubtitle = forDuplicate ? '' : letter.client_subtitle || '';
+    this.draftClientNcc = forDuplicate ? '' : letter.client_ncc || '';
+    this.draftClientRccm = forDuplicate ? '' : letter.client_rccm || '';
+    this.draftDirectorName = forDuplicate ? '' : letter.director_name || '';
+
+    const rawDate = letter.effective_date ? String(letter.effective_date).slice(0, 10) : '';
+    this.draftEffectiveDate =
+      forDuplicate || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+        ? new Date().toISOString().slice(0, 10)
+        : rawDate;
+
+    this.draftSpecificities = letter.specificities || '';
+    this.draftControls = letter.internal_controls || '';
+    this.draftGeneralConditions = letter.general_conditions || this.defaultGeneralConditions;
+    const rows = Array.isArray(letter.missions) ? letter.missions : [];
+    this.draftMissions = rows.length
+      ? rows.map((m: any) => ({
+          label: String(m.label || ''),
+          monthly: Number(m.monthly) || 0,
+          annual: Number(m.annual) || 0,
+        }))
+      : [{ label: '', monthly: 0, annual: 0 }];
+  }
+
+  resetGeneralConditions() {
+    this.draftGeneralConditions = this.defaultGeneralConditions;
+  }
+
+  onLogoFileSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (file) void this.uploadLogoFile(file);
+    input.value = '';
+  }
+
+  onLogoDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.logoDragOver = true;
+  }
+
+  onLogoDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.logoDragOver = false;
+  }
+
+  onLogoDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.logoDragOver = false;
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg)$/i.test(file.type) && !/\.(png|jpe?g)$/i.test(file.name)) {
+      this.error = 'Format logo non supporté : déposez une image PNG ou JPG.';
+      return;
+    }
+    void this.uploadLogoFile(file);
+  }
+
+  async uploadLogoFile(file: File) {
+    this.uploadingLogo = true;
+    this.error = '';
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await this.vm.api('accounting/logo', 'POST', formData);
+      this.draftLogoMediaId = res.id;
+      this.draftLogoUrl = res.url;
+      this.notice = 'Logo du cabinet enregistré définitivement ! Il sera appliqué automatiquement à toutes vos lettres Word & PDF.';
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de téléverser le logo.';
+    } finally {
+      this.uploadingLogo = false;
+      this.sync();
+    }
+  }
+
+  async saveCabinetSettings(event?: Event) {
+    if (event) event.preventDefault();
+    this.savingSettings = true;
+    this.error = '';
+    this.notice = '';
+    try {
+      await this.vm.api('accounting/settings', 'PATCH', {
+        cabinet_name: this.draftCabinetName || this.vm.currentOrgName,
+        cabinet_network: this.draftCabinetNetwork,
+        brand_color: this.draftBrandColor || '#0369A1',
+        signatory_name: this.draftSignatoryName,
+        signatory_title: this.draftSignatoryTitle,
+        signatory_ref: this.draftSignatoryRef,
+      });
+      this.showCabinetSettings = false;
+      this.notice = 'Profil & charte du cabinet enregistrés définitivement ! Toutes vos lettres Word & PDF l’utiliseront automatiquement.';
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’enregistrer le profil du cabinet.';
+    } finally {
+      this.savingSettings = false;
+      this.sync();
+    }
+  }
+
+  async clearCabinetLogo() {
+    this.uploadingLogo = true;
+    this.error = '';
+    try {
+      await this.vm.api('accounting/logo', 'DELETE');
+      this.draftLogoMediaId = null;
+      this.draftLogoUrl = '';
+      this.notice = 'Logo du cabinet retiré.';
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de retirer le logo.';
+    } finally {
+      this.uploadingLogo = false;
+      this.sync();
+    }
+  }
+
+  applySectorPreset(sector: string) {
+    this.draftSector = sector;
+    const preset = SECTOR_PRESETS[sector];
+    if (preset) {
+      this.draftSpecificities = preset.specificities;
+      this.draftControls = preset.controls;
+    }
+  }
+
+  updateMissionMonthly(m: MissionRow, val: string) {
+    const num = Math.max(0, parseInt(val, 10) || 0);
+    m.monthly = num;
+    if (num > 0) m.annual = num * 12;
+  }
+
+  updateMissionAnnual(m: MissionRow, val: string) {
+    m.annual = Math.max(0, parseInt(val, 10) || 0);
+  }
+
+  addMissionRow() {
+    this.draftMissions = [...this.draftMissions, { label: '', monthly: 0, annual: 0 }];
+  }
+
+  removeMissionRow(idx: number) {
+    this.draftMissions = this.draftMissions.filter((_, i) => i !== idx);
+  }
+
+  /* --- API : Lettres de mission --- */
+  get lettersPageCount(): number {
+    return Math.max(1, Math.ceil(this.lettersTotal / this.lettersPageSize));
+  }
+
+  async loadLetters(page = 1) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const data = await this.vm.api(`accounting/mission-letters?page=${page}&pageSize=${this.lettersPageSize}`);
+      this.letters = data.items || [];
+      this.lettersTotal = data.total ?? this.letters.length;
+      this.lettersPage = data.page ?? page;
+      this.lettersLoaded = true;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger les lettres de mission.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async saveLetter(event: Event) {
+    event.preventDefault();
+    if (!this.draftClientName.trim()) {
+      this.error = 'Veuillez saisir le nom du client.';
+      return;
+    }
+    this.busy = true;
+    this.error = '';
+    this.notice = '';
+    const payload = {
+      reference: this.draftReference.trim() || undefined,
+      cabinet_name: this.draftCabinetName || this.vm.currentOrgName,
+      cabinet_network: this.draftCabinetNetwork,
+      brand_color: this.draftBrandColor || '#0369A1',
+      signatory_name: this.draftSignatoryName,
+      signatory_title: this.draftSignatoryTitle,
+      signatory_ref: this.draftSignatoryRef,
+      logo_media_id: this.draftLogoMediaId,
+      client_name: this.draftClientName.trim(),
+      client_subtitle: this.draftClientSubtitle.trim(),
+      legal_form: this.draftLegalForm,
+      client_ncc: this.draftClientNcc,
+      client_rccm: this.draftClientRccm,
+      client_address: this.draftClientAddress,
+      director_title: this.draftDirectorTitle,
+      director_name: this.draftDirectorName,
+      activity_sector: this.draftSector,
+      activity_description: this.draftActivityDesc,
+      missions: this.draftMissions.filter((m) => m.label.trim()),
+      specificities: this.draftSpecificities,
+      internal_controls: this.draftControls,
+      general_conditions: this.draftGeneralConditions,
+      effective_date: this.draftEffectiveDate,
+    };
+
+    try {
+      if (this.editingLetterId) {
+        const updated = await this.vm.api(
+          `accounting/mission-letters/${this.editingLetterId}`,
+          'PATCH',
+          payload,
+        );
+        this.showLetterForm = false;
+        this.editingLetterId = null;
+        this.editingLetterRef = '';
+        this.notice = `Lettre de mission N° ${updated.reference} mise à jour ! Téléchargez la nouvelle version Word ou PDF.`;
+        await this.loadLetters(this.lettersPage);
+      } else {
+        const created = await this.vm.api('accounting/mission-letters', 'POST', payload);
+        this.showLetterForm = false;
+        this.draftClientName = '';
+        this.draftClientSubtitle = '';
+        this.draftClientNcc = '';
+        this.draftDirectorName = '';
+        this.notice = `Lettre de mission N° ${created.reference} générée ! Téléchargez-la en Word (.docx) ou en PDF (.pdf).`;
+        await this.loadLetters(1);
+      }
+    } catch (e: any) {
+      this.error = e?.message || 'Erreur lors de l’enregistrement de la lettre.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async changeLetterStatus(letter: any, status: string) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const updated = await this.vm.api(`accounting/mission-letters/${letter.id}`, 'PATCH', { status });
+      this.letters = this.letters.map((l) => (l.id === updated.id ? { ...l, status: updated.status } : l));
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de modifier le statut.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async downloadLetterDocx(letter: any) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const blob = await this.vm.api(`accounting/mission-letters/${letter.id}/docx`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Lettre_Mission_${String(letter.reference).replace(/\//g, '-')}_${String(letter.client_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      this.error = e?.message || 'Téléchargement Word impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async downloadLetterPdf(letter: any) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const blob = await this.vm.api(`accounting/mission-letters/${letter.id}/pdf`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Lettre_Mission_${String(letter.reference).replace(/\//g, '-')}_${String(letter.client_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      this.error = e?.message || 'Téléchargement PDF impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async deleteLetter(letter: any) {
+    if (!confirm(`Supprimer la lettre de mission N° ${letter.reference} (${letter.client_name}) ?`)) return;
+    this.busy = true;
+    try {
+      await this.vm.api(`accounting/mission-letters/${letter.id}`, 'DELETE');
+      this.notice = 'Lettre supprimée.';
+      await this.loadLetters(this.lettersPage);
+    } catch (e: any) {
+      this.error = e?.message || 'Suppression impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  /* --- API : Factures FNE --- */
+  get fneBatchesPageCount(): number {
+    return Math.max(1, Math.ceil(this.fneBatchesTotal / 10));
+  }
+
+  get fneInvoicesPageCount(): number {
+    return Math.max(1, Math.ceil(this.fneInvoicesTotal / 25));
+  }
+
+  onFneFilesSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    if (input.files?.length) {
+      this.appendFneFiles(Array.from(input.files));
+    }
+  }
+
+  onFneDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.fneDragOver = true;
+  }
+
+  onFneDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.fneDragOver = false;
+  }
+
+  onFneDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.fneDragOver = false;
+    const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+    const pdfs = files.filter(
+      (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name),
+    );
+    if (!pdfs.length) {
+      this.error = 'Déposez uniquement des fichiers PDF FNE.';
+      return;
+    }
+    this.error = '';
+    this.appendFneFiles(pdfs);
+  }
+
+  private appendFneFiles(incoming: File[]) {
+    const existingKeys = new Set(this.selectedFneFiles.map((f) => `${f.name}:${f.size}`));
+    const merged = [...this.selectedFneFiles];
+    for (const f of incoming) {
+      const key = `${f.name}:${f.size}`;
+      if (!existingKeys.has(key)) {
+        existingKeys.add(key);
+        merged.push(f);
+      }
+    }
+    this.selectedFneFiles = merged.slice(0, 100);
+  }
+
+  removeFneFile(index: number) {
+    this.selectedFneFiles = this.selectedFneFiles.filter((_, i) => i !== index);
+  }
+
+  clearFneFiles(fileInput?: HTMLInputElement) {
+    this.selectedFneFiles = [];
+    if (fileInput) fileInput.value = '';
+  }
+
+  async importFne(event: Event, fileInput: HTMLInputElement) {
+    event.preventDefault();
+    if (!this.selectedFneFiles.length) {
+      this.error = 'Sélectionnez au moins un fichier PDF FNE.';
+      return;
+    }
+    this.busy = true;
+    this.error = '';
+    this.notice = '';
+    try {
+      const formData = new FormData();
+      formData.append('dossier_name', this.fneDossierName.trim() || 'Dossier FNE');
+      formData.append('dossier_ncc', this.fneDossierNcc.trim());
+      for (const f of this.selectedFneFiles) {
+        formData.append('files', f);
+      }
+      const res = await this.vm.api('accounting/fne/import', 'POST', formData);
+      this.selectedFneFiles = [];
+      fileInput.value = '';
+      this.notice = `${res.batch.invoice_count} facture(s) FNE analysée(s) instantanément ! Total TTC : ${this.formatFcfa(res.batch.total_ttc)}.`;
+      await this.loadFneBatches(1);
+      await this.openFneBatch(res.batch.id, 1);
+    } catch (e: any) {
+      this.error = e?.message || 'Erreur lors de l’import des factures FNE.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async loadFneBatches(page = 1) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const data = await this.vm.api(`accounting/fne/batches?page=${page}&pageSize=10`);
+      this.fneBatches = data.items || [];
+      this.fneBatchesTotal = data.total ?? this.fneBatches.length;
+      this.fneBatchesPage = data.page ?? page;
+      this.fneLoaded = true;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger les lots FNE.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async openFneBatch(batchId: string, page = 1) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const data = await this.vm.api(`accounting/fne/batches/${batchId}?page=${page}&pageSize=25`);
+      this.selectedFneBatch = data.batch;
+      this.fneInvoices = data.invoices || [];
+      this.fneInvoicesTotal = data.total ?? this.fneInvoices.length;
+      this.fneInvoicesPage = data.page ?? page;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’ouvrir ce lot FNE.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async updateFneAccount(inv: any, field: 'account_code' | 'third_party_account', value: string) {
+    try {
+      const updated = await this.vm.api(`accounting/fne/invoices/${inv.id}`, 'PATCH', {
+        [field]: value.trim(),
+      });
+      this.fneInvoices = this.fneInvoices.map((x) => (x.id === updated.id ? updated : x));
+      this.sync();
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de mettre à jour le compte.';
+      this.sync();
+    }
+  }
+
+  async exportFne(batch: any, format: 'csv' | 'sage') {
+    this.busy = true;
+    try {
+      const blob = await this.vm.api(`accounting/fne/batches/${batch.id}/export?format=${format}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${format === 'sage' ? 'SAGE100v7_FNE' : 'ecritures_FNE'}_${String(batch.dossier_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.${format === 'sage' ? 'txt' : 'csv'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.notice = `Export ${format === 'sage' ? 'Sage Ligne 100 v7 (.txt · ANSI · JJMMAA)' : 'Excel / CSV'} téléchargé !`;
+    } catch (e: any) {
+      this.error = e?.message || 'Export impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async deleteFneBatch(batch: any) {
+    if (!confirm(`Supprimer le lot FNE « ${batch.dossier_name} » (${batch.invoice_count} factures) ?`)) return;
+    this.busy = true;
+    try {
+      await this.vm.api(`accounting/fne/batches/${batch.id}`, 'DELETE');
+      if (this.selectedFneBatch?.id === batch.id) {
+        this.selectedFneBatch = null;
+        this.fneInvoices = [];
+      }
+      await this.loadFneBatches(this.fneBatchesPage);
+    } catch (e: any) {
+      this.error = e?.message || 'Suppression impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  /* --- API : Relevés Bancaires & Rapprochement --- */
+  get bankPageCount(): number {
+    return Math.max(1, Math.ceil(this.bankTotal / 10));
+  }
+
+  get bankOpsTotal(): number {
+    if (typeof this.selectedStatement?.operations_total === 'number') {
+      return this.selectedStatement.operations_total;
+    }
+    return Array.isArray(this.selectedStatement?.operations)
+      ? this.selectedStatement.operations.length
+      : 0;
+  }
+
+  get bankOpsPageCount(): number {
+    return Math.max(1, Math.ceil(this.bankOpsTotal / this.bankOpsPageSize));
+  }
+
+  get pagedBankOps(): any[] {
+    const ops = Array.isArray(this.selectedStatement?.operations)
+      ? this.selectedStatement.operations
+      : [];
+    if (typeof this.selectedStatement?.operations_total === 'number') {
+      return ops;
+    }
+    const start = (this.bankOpsPage - 1) * this.bankOpsPageSize;
+    return ops.slice(start, start + this.bankOpsPageSize);
+  }
+
+  onBankFileSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    this.selectedBankFile = input.files?.[0] || null;
+  }
+
+  onBankDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.bankDragOver = true;
+  }
+
+  onBankDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.bankDragOver = false;
+  }
+
+  onBankDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.bankDragOver = false;
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (
+      file.type !== 'application/pdf' &&
+      !file.type.includes('csv') &&
+      !/\.(pdf|csv)$/i.test(file.name)
+    ) {
+      this.error = 'Déposez un fichier PDF ou CSV de relevé bancaire.';
+      return;
+    }
+    this.error = '';
+    this.selectedBankFile = file;
+  }
+
+  onReconcileDragOver(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.reconcileDragOver = true;
+  }
+
+  onReconcileDragLeave(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.reconcileDragOver = false;
+  }
+
+  onReconcileDrop(event: DragEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.reconcileDragOver = false;
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    void this.runReconcileFile(file);
+  }
+
+  async importBank(event: Event, fileInput: HTMLInputElement) {
+    event.preventDefault();
+    if (!this.selectedBankFile) {
+      this.error = 'Sélectionnez un relevé bancaire PDF ou CSV.';
+      return;
+    }
+    this.busy = true;
+    this.error = '';
+    this.notice = '';
+    try {
+      const formData = new FormData();
+      formData.append('dossier_name', this.bankDossierName.trim() || 'Dossier Banque');
+      formData.append('file', this.selectedBankFile);
+      const created = await this.vm.api('accounting/bank/import', 'POST', formData);
+      this.selectedBankFile = null;
+      fileInput.value = '';
+      this.selectedStatement = {
+        ...created,
+        operations_total: Array.isArray(created.operations) ? created.operations.length : 0,
+        operations: Array.isArray(created.operations) ? created.operations.slice(0, this.bankOpsPageSize) : [],
+      };
+      this.bankOpsPage = 1;
+      const missing = Array.isArray(created.missing_pages) ? created.missing_pages : [];
+      this.notice = missing.length
+        ? `Relevé analysé : ⚠️ page(s) manquante(s) détectée(s) : ${missing.join(', ')} sur ${created.pages_expected} !`
+        : `Relevé analysé avec succès (${created.operations?.length || 0} opérations extraites).`;
+      await this.loadBankStatements(1);
+    } catch (e: any) {
+      this.error = e?.message || 'Erreur lors de l’analyse du relevé bancaire.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async loadBankStatements(page = 1) {
+    this.busy = true;
+    this.error = '';
+    try {
+      const data = await this.vm.api(`accounting/bank/statements?page=${page}&pageSize=10`);
+      this.bankStatements = data.items || [];
+      this.bankTotal = data.total ?? this.bankStatements.length;
+      this.bankPage = data.page ?? page;
+      this.bankLoaded = true;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger les relevés bancaires.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async openBankStatement(id: string, opsPage = 1) {
+    this.busy = true;
+    this.error = '';
+    try {
+      this.selectedStatement = await this.vm.api(
+        `accounting/bank/statements/${id}?opsPage=${opsPage}&opsPageSize=${this.bankOpsPageSize}`,
+      );
+      this.bankOpsPage = opsPage;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’ouvrir ce relevé.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async reconcileWithLedger(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    await this.runReconcileFile(file);
+  }
+
+  private async runReconcileFile(file: File) {
+    if (!this.selectedStatement) return;
+    this.reconciling = true;
+    this.error = '';
+    this.notice = '';
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const updated = await this.vm.api(
+        `accounting/bank/statements/${this.selectedStatement.id}/reconcile`,
+        'POST',
+        formData,
+      );
+      this.selectedStatement = {
+        ...this.selectedStatement,
+        reconciliation: updated.reconciliation,
+      };
+      this.notice = `Rapprochement terminé : ${updated.reconciliation?.matched_count || 0} rapprochée(s), ${updated.reconciliation?.bank_only_count || 0} écart(s) banque, ${updated.reconciliation?.ledger_only_count || 0} suspens comptable(s).`;
+    } catch (e: any) {
+      this.error = e?.message || 'Erreur lors du rapprochement bancaire.';
+    } finally {
+      this.reconciling = false;
+      this.sync();
+    }
+  }
+
+  async exportBank(stmt: any, format: 'csv' | 'sage') {
+    this.busy = true;
+    try {
+      const blob = await this.vm.api(`accounting/bank/statements/${stmt.id}/export?format=${format}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${format === 'sage' ? 'SAGE100v7_BANQUE' : 'ecritures_BANQUE'}_${String(stmt.dossier_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.${format === 'sage' ? 'txt' : 'csv'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.notice = `Export banque ${format === 'sage' ? 'Sage Ligne 100 v7 (.txt · ANSI · JJMMAA)' : 'Excel / CSV'} téléchargé !`;
+    } catch (e: any) {
+      this.error = e?.message || 'Export impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async deleteBankStatement(stmt: any) {
+    if (!confirm(`Supprimer ce relevé bancaire (${stmt.dossier_name}) ?`)) return;
+    this.busy = true;
+    try {
+      await this.vm.api(`accounting/bank/statements/${stmt.id}`, 'DELETE');
+      if (this.selectedStatement?.id === stmt.id) this.selectedStatement = null;
+      await this.loadBankStatements(this.bankPage);
+    } catch (e: any) {
+      this.error = e?.message || 'Suppression impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+}

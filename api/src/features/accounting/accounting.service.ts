@@ -1,0 +1,1206 @@
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { DatabaseService } from '../../core/database.service';
+import { TenantRequest } from '../../core/request.types';
+import { id, manager, staff, text } from '../../core/security';
+import {
+  buildMissionLetterDocx,
+  buildMissionLetterPdf,
+  DEFAULT_GENERAL_CONDITIONS_TEXT,
+  LogoAsset,
+  normalizeBrandHex,
+  normalizeNcc,
+  parseBankStatementCsv,
+  parseBankStatementText,
+  parseFneInvoiceText,
+  reconcileBankWithLedger,
+  suggestBankLedgerAccount,
+} from './accounting.parsers';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const pdfParse = require('pdf-parse');
+
+function optText(value: unknown, max: number): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'string') throw new BadRequestException('Texte invalide');
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new BadRequestException('Texte trop long');
+  return trimmed;
+}
+
+function toSageText(value: unknown, maxLen: number): string {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\t\r\n;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function toSageDate(isoDate: string | undefined | null): string {
+  if (!isoDate) return '';
+  const m = String(isoDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '';
+  return `${m[3]}${m[2]}${m[1].slice(2)}`; // JJMMAA (standard Sage Ligne 100 v7)
+}
+
+function toSagePiece(invoiceNumber: string | undefined | null): string {
+  const clean = toSageText(invoiceNumber, 30).replace(/\s+/g, '');
+  if (clean.length <= 13) return clean;
+  // Keep NCC prefix + last digits so piece stays <= 13 chars (Sage 100 v7 limit)
+  return clean.slice(-13);
+}
+
+@Injectable()
+export class AccountingService {
+  constructor(private readonly db: DatabaseService) {}
+
+  /* =====================================================================
+   * 1. LETTRES DE MISSION
+   * ===================================================================== */
+  private extractMediaUuidFromUrl(url: string | null | undefined): string | null {
+    if (!url) return null;
+    const m = String(url).match(/\/api\/website\/media\/([0-9a-f-]{36})/i);
+    return m ? m[1] : null;
+  }
+
+  private async resolveLetterLogo(orgId: string, logoMediaId?: string | null): Promise<LogoAsset> {
+    let mediaId: string | null = null;
+    // Always prioritize permanent cabinet settings logo first
+    const settingsRes = await this.db.query(
+      'SELECT logo_media_id FROM accounting_cabinet_settings WHERE organisation_id=$1 LIMIT 1',
+      [orgId],
+    );
+    mediaId = settingsRes.rows[0]?.logo_media_id || logoMediaId || null;
+    if (!mediaId) {
+      const siteRes = await this.db.query(
+        'SELECT logo_url FROM organisation_websites WHERE organisation_id=$1 LIMIT 1',
+        [orgId],
+      );
+      mediaId = this.extractMediaUuidFromUrl(siteRes.rows[0]?.logo_url);
+    }
+    if (!mediaId) return null;
+    try {
+      const res = await this.db.query(
+        'SELECT data, mime_type FROM website_media WHERE id=$1 AND organisation_id=$2',
+        [id(mediaId), orgId],
+      );
+      const row = res.rows[0];
+      if (!row || !row.data) return null;
+      return { data: row.data, mime_type: row.mime_type || 'image/png' };
+    } catch {
+      return null;
+    }
+  }
+
+  async getMissionLetterDefaults(req: TenantRequest) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const [orgRes, settingsRes, siteRes, lastLetterRes] = await Promise.all([
+      this.db.query('SELECT name FROM organisations WHERE id=$1', [orgId]),
+      this.db.query(
+        'SELECT * FROM accounting_cabinet_settings WHERE organisation_id=$1 LIMIT 1',
+        [orgId],
+      ),
+      this.db.query(
+        'SELECT logo_url, primary_color FROM organisation_websites WHERE organisation_id=$1 LIMIT 1',
+        [orgId],
+      ),
+      this.db.query(
+        `SELECT cabinet_name, cabinet_network, signatory_name, signatory_title, signatory_ref,
+                brand_color, logo_media_id, general_conditions
+         FROM mission_letters
+         WHERE organisation_id=$1
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [orgId],
+      ),
+    ]);
+    const cfg = settingsRes.rows[0];
+    const last = lastLetterRes.rows[0];
+    const site = siteRes.rows[0];
+    const fallbackMediaId = this.extractMediaUuidFromUrl(site?.logo_url);
+    const resolvedMediaId = cfg?.logo_media_id || last?.logo_media_id || fallbackMediaId || null;
+    return {
+      default_general_conditions: DEFAULT_GENERAL_CONDITIONS_TEXT,
+      latest_branding: {
+        cabinet_name: cfg?.cabinet_name || last?.cabinet_name || orgRes.rows[0]?.name || '',
+        cabinet_network:
+          cfg?.cabinet_network ?? last?.cabinet_network ?? 'Membre du réseau/Network Member Empacta',
+        signatory_name: cfg?.signatory_name || last?.signatory_name || '',
+        signatory_title: cfg?.signatory_title || last?.signatory_title || 'Associé, Manager technique',
+        signatory_ref: cfg?.signatory_ref || last?.signatory_ref || '',
+        brand_color: `#${normalizeBrandHex(cfg?.brand_color || last?.brand_color || site?.primary_color || '#0369A1')}`,
+        logo_media_id: resolvedMediaId,
+        logo_url: resolvedMediaId ? `/api/website/media/${resolvedMediaId}` : '',
+        general_conditions: last?.general_conditions || DEFAULT_GENERAL_CONDITIONS_TEXT,
+      },
+    };
+  }
+
+  async saveCabinetSettings(req: TenantRequest, body: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const cabinetName = optText(body.cabinet_name, 150);
+    const cabinetNetwork = optText(body.cabinet_network, 150);
+    const brandColor = `#${normalizeBrandHex(body.brand_color)}`;
+    const signatoryName = optText(body.signatory_name, 120);
+    const signatoryTitle = optText(body.signatory_title, 120);
+    const signatoryRef = optText(body.signatory_ref, 80);
+
+    const row = (
+      await this.db.query(
+        `INSERT INTO accounting_cabinet_settings (
+           organisation_id, cabinet_name, cabinet_network, brand_color,
+           signatory_name, signatory_title, signatory_ref, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+         ON CONFLICT (organisation_id) DO UPDATE SET
+           cabinet_name = EXCLUDED.cabinet_name,
+           cabinet_network = EXCLUDED.cabinet_network,
+           brand_color = EXCLUDED.brand_color,
+           signatory_name = EXCLUDED.signatory_name,
+           signatory_title = EXCLUDED.signatory_title,
+           signatory_ref = EXCLUDED.signatory_ref,
+           updated_at = now()
+         RETURNING *`,
+        [orgId, cabinetName, cabinetNetwork, brandColor, signatoryName, signatoryTitle, signatoryRef],
+      )
+    ).rows[0];
+
+    return {
+      ...row,
+      logo_url: row.logo_media_id ? `/api/website/media/${row.logo_media_id}` : '',
+    };
+  }
+
+  async uploadCabinetLogo(req: TenantRequest, file: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Aucun fichier logo reçu.');
+    }
+    const mime = String(file.mimetype || '').toLowerCase();
+    if (!['image/png', 'image/jpeg', 'image/jpg'].includes(mime)) {
+      throw new BadRequestException('Format logo non supporté : utilisez PNG ou JPEG.');
+    }
+    if (file.buffer.length > 5242880) {
+      throw new BadRequestException('Logo trop volumineux (max 5 Mo).');
+    }
+    const safeName = String(file.originalname || 'cabinet-logo.png').slice(0, 120);
+    const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+    const inserted = (
+      await this.db.query(
+        `INSERT INTO website_media (organisation_id, filename, mime_type, size_bytes, data)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, filename, mime_type, size_bytes`,
+        [orgId, safeName, normalizedMime, file.buffer.length, file.buffer],
+      )
+    ).rows[0];
+
+    // Persist permanently for the cabinet once and for all
+    await this.db.query(
+      `INSERT INTO accounting_cabinet_settings (organisation_id, logo_media_id, updated_at)
+       VALUES ($1, $2, now())
+       ON CONFLICT (organisation_id) DO UPDATE SET
+         logo_media_id = EXCLUDED.logo_media_id,
+         updated_at = now()`,
+      [orgId, inserted.id],
+    );
+
+    return {
+      id: inserted.id,
+      url: `/api/website/media/${inserted.id}`,
+      filename: inserted.filename,
+      mime_type: inserted.mime_type,
+      size_bytes: inserted.size_bytes,
+    };
+  }
+
+  async removeCabinetLogo(req: TenantRequest) {
+    staff(req.context);
+    await this.db.query(
+      `INSERT INTO accounting_cabinet_settings (organisation_id, logo_media_id, updated_at)
+       VALUES ($1, NULL, now())
+       ON CONFLICT (organisation_id) DO UPDATE SET
+         logo_media_id = NULL,
+         updated_at = now()`,
+      [req.context.organisationId],
+    );
+    return { ok: true };
+  }
+
+  async listMissionLetters(req: TenantRequest, query?: any) {
+    staff(req.context);
+    const page = Math.max(1, parseInt(String(query?.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(String(query?.pageSize ?? '10'), 10) || 10));
+    const offset = (page - 1) * pageSize;
+
+    const [countRes, itemsRes] = await Promise.all([
+      this.db.query(
+        'SELECT count(*)::int AS total FROM mission_letters WHERE organisation_id=$1',
+        [req.context.organisationId],
+      ),
+      this.db.query(
+        `SELECT id, reference, client_name, legal_form, director_name, activity_sector,
+                total_annual, effective_date, status, created_at
+         FROM mission_letters
+         WHERE organisation_id=$1
+         ORDER BY created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [req.context.organisationId, pageSize, offset],
+      ),
+    ]);
+    return {
+      items: itemsRes.rows,
+      total: countRes.rows[0]?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
+  async getMissionLetter(req: TenantRequest, letterId: string) {
+    staff(req.context);
+    const row = (
+      await this.db.query(
+        'SELECT * FROM mission_letters WHERE id=$1 AND organisation_id=$2',
+        [id(letterId), req.context.organisationId],
+      )
+    ).rows[0];
+    if (!row) throw new NotFoundException('Lettre de mission introuvable');
+    return row;
+  }
+
+  private async parseMissionLetterPayload(orgId: string, body: any) {
+    const clientName = text(body.client_name, 160);
+    const clientSubtitle = optText(body.client_subtitle, 200);
+    const legalForm = optText(body.legal_form, 40) || 'SARL';
+    const clientNcc = normalizeNcc(body.client_ncc);
+    const clientRccm = optText(body.client_rccm, 100);
+    const clientAddress = optText(body.client_address, 220);
+    const directorTitle = optText(body.director_title, 100) || 'Directeur Général';
+    const directorName = optText(body.director_name, 120);
+    const activitySector = optText(body.activity_sector, 120);
+    const activityDescription = optText(body.activity_description, 2500);
+    const specificities = optText(body.specificities, 5000);
+    const internalControls = optText(body.internal_controls, 5000);
+    const generalConditions = optText(body.general_conditions, 25000);
+    const cabinetNetwork = optText(body.cabinet_network, 120);
+    const signatoryName = optText(body.signatory_name, 120);
+    const signatoryTitle = optText(body.signatory_title, 120);
+    const signatoryRef = optText(body.signatory_ref, 80);
+    const brandColor = `#${normalizeBrandHex(body.brand_color)}`;
+    let logoMediaId: string | null = null;
+    if (body.logo_media_id) {
+      const validId = id(String(body.logo_media_id));
+      const check = await this.db.query(
+        'SELECT id FROM website_media WHERE id=$1 AND organisation_id=$2',
+        [validId, orgId],
+      );
+      if (check.rowCount) logoMediaId = validId;
+    }
+
+    let cabinetName = optText(body.cabinet_name, 150);
+    if (!cabinetName) {
+      const org = (
+        await this.db.query('SELECT name FROM organisations WHERE id=$1', [orgId])
+      ).rows[0];
+      cabinetName = org?.name || 'Cabinet Comptable';
+    }
+
+    const rawMissions = Array.isArray(body.missions) ? body.missions : [];
+    const missions = rawMissions
+      .slice(0, 20)
+      .map((m: any) => {
+        const monthly = Math.max(0, Math.round(Number(m.monthly) || 0));
+        const annual = Math.max(
+          0,
+          Math.round(Number(m.annual) || (monthly > 0 ? monthly * 12 : 0)),
+        );
+        return {
+          label: String(m.label || '').trim().slice(0, 200),
+          monthly,
+          annual,
+        };
+      })
+      .filter((m: any) => m.label);
+
+    if (!missions.length) {
+      throw new BadRequestException('Ajoutez au moins une rubrique de mission.');
+    }
+
+    const totalAnnual = missions.reduce((sum: number, m: any) => sum + m.annual, 0);
+    const effectiveDate =
+      body.effective_date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.effective_date))
+        ? String(body.effective_date)
+        : new Date().toISOString().slice(0, 10);
+
+    return {
+      cabinetName,
+      cabinetNetwork,
+      brandColor,
+      signatoryName,
+      signatoryTitle,
+      signatoryRef,
+      logoMediaId,
+      clientName,
+      clientSubtitle,
+      legalForm,
+      clientNcc,
+      clientRccm,
+      clientAddress,
+      directorTitle,
+      directorName,
+      activitySector,
+      activityDescription,
+      missions,
+      specificities,
+      internalControls,
+      generalConditions,
+      totalAnnual,
+      effectiveDate,
+    };
+  }
+
+  async createMissionLetter(req: TenantRequest, body: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const p = await this.parseMissionLetterPayload(orgId, body);
+
+    const year = new Date().getFullYear();
+    const seqRes = await this.db.query(
+      'SELECT count(*)::int AS cnt FROM mission_letters WHERE organisation_id=$1 AND EXTRACT(YEAR FROM created_at)=$2',
+      [orgId, year],
+    );
+    const nextNum = String((seqRes.rows[0]?.cnt ?? 0) + 1).padStart(3, '0');
+    const reference = optText(body.reference, 40) || `${nextNum}/${year}`;
+
+    const row = (
+      await this.db.query(
+        `INSERT INTO mission_letters (
+           organisation_id, reference, cabinet_name, cabinet_network, brand_color,
+           signatory_name, signatory_title, signatory_ref, logo_media_id,
+           client_name, client_subtitle, legal_form, client_ncc, client_rccm, client_address,
+           director_title, director_name, activity_sector, activity_description,
+           missions, specificities, internal_controls, general_conditions,
+           total_annual, effective_date, status, created_by
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23,$24,$25::date,'draft',$26)
+         RETURNING *`,
+        [
+          orgId,
+          reference,
+          p.cabinetName,
+          p.cabinetNetwork,
+          p.brandColor,
+          p.signatoryName,
+          p.signatoryTitle,
+          p.signatoryRef,
+          p.logoMediaId,
+          p.clientName,
+          p.clientSubtitle,
+          p.legalForm,
+          p.clientNcc,
+          p.clientRccm,
+          p.clientAddress,
+          p.directorTitle,
+          p.directorName,
+          p.activitySector,
+          p.activityDescription,
+          JSON.stringify(p.missions),
+          p.specificities,
+          p.internalControls,
+          p.generalConditions,
+          p.totalAnnual,
+          p.effectiveDate,
+          req.context.userId,
+        ],
+      )
+    ).rows[0];
+    return row;
+  }
+
+  async updateMissionLetter(req: TenantRequest, letterId: string, body: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const validId = id(letterId);
+
+    // Quick status-only update
+    const keys = Object.keys(body || {});
+    if (keys.length === 1 && keys[0] === 'status') {
+      const status = String(body.status || '');
+      if (!['draft', 'sent', 'signed'].includes(status)) {
+        throw new BadRequestException('Statut invalide');
+      }
+      const row = await this.db.query(
+        `UPDATE mission_letters SET status=$1, updated_at=now() WHERE id=$2 AND organisation_id=$3 RETURNING *`,
+        [status, validId, orgId],
+      );
+      if (!row.rowCount) throw new NotFoundException('Lettre de mission introuvable');
+      return row.rows[0];
+    }
+
+    // Full letter edit
+    const p = await this.parseMissionLetterPayload(orgId, body);
+    const reference = optText(body.reference, 40);
+    const status =
+      body.status && ['draft', 'sent', 'signed'].includes(String(body.status))
+        ? String(body.status)
+        : null;
+
+    const row = await this.db.query(
+      `UPDATE mission_letters
+       SET reference = COALESCE(NULLIF($1, ''), reference),
+           cabinet_name = $2,
+           cabinet_network = $3,
+           brand_color = $4,
+           signatory_name = $5,
+           signatory_title = $6,
+           signatory_ref = $7,
+           logo_media_id = $8,
+           client_name = $9,
+           client_subtitle = $10,
+           legal_form = $11,
+           client_ncc = $12,
+           client_rccm = $13,
+           client_address = $14,
+           director_title = $15,
+           director_name = $16,
+           activity_sector = $17,
+           activity_description = $18,
+           missions = $19::jsonb,
+           specificities = $20,
+           internal_controls = $21,
+           general_conditions = $22,
+           total_annual = $23,
+           effective_date = $24::date,
+           status = COALESCE($25, status),
+           updated_at = now()
+       WHERE id = $26 AND organisation_id = $27
+       RETURNING *`,
+      [
+        reference,
+        p.cabinetName,
+        p.cabinetNetwork,
+        p.brandColor,
+        p.signatoryName,
+        p.signatoryTitle,
+        p.signatoryRef,
+        p.logoMediaId,
+        p.clientName,
+        p.clientSubtitle,
+        p.legalForm,
+        p.clientNcc,
+        p.clientRccm,
+        p.clientAddress,
+        p.directorTitle,
+        p.directorName,
+        p.activitySector,
+        p.activityDescription,
+        JSON.stringify(p.missions),
+        p.specificities,
+        p.internalControls,
+        p.generalConditions,
+        p.totalAnnual,
+        p.effectiveDate,
+        status,
+        validId,
+        orgId,
+      ],
+    );
+    if (!row.rowCount) throw new NotFoundException('Lettre de mission introuvable');
+    return row.rows[0];
+  }
+
+  async deleteMissionLetter(req: TenantRequest, letterId: string) {
+    manager(req.context);
+    const res = await this.db.query(
+      'DELETE FROM mission_letters WHERE id=$1 AND organisation_id=$2 RETURNING id',
+      [id(letterId), req.context.organisationId],
+    );
+    if (!res.rowCount) throw new NotFoundException('Lettre de mission introuvable');
+    return { ok: true };
+  }
+
+  async downloadMissionLetterDocx(req: TenantRequest, letterId: string, res: any) {
+    staff(req.context);
+    const row = (
+      await this.db.query(
+        'SELECT * FROM mission_letters WHERE id=$1 AND organisation_id=$2',
+        [id(letterId), req.context.organisationId],
+      )
+    ).rows[0];
+    if (!row) throw new NotFoundException('Lettre de mission introuvable');
+
+    const logo = await this.resolveLetterLogo(req.context.organisationId, row.logo_media_id);
+    const buffer = await buildMissionLetterDocx(row, logo);
+    const safeClient = String(row.client_name || 'client')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 40);
+    const filename = `Lettre_Mission_${String(row.reference).replace(/\//g, '-')}_${safeClient}.docx`;
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    );
+    res.send(buffer);
+  }
+
+  async downloadMissionLetterPdf(req: TenantRequest, letterId: string, res: any) {
+    staff(req.context);
+    const row = (
+      await this.db.query(
+        'SELECT * FROM mission_letters WHERE id=$1 AND organisation_id=$2',
+        [id(letterId), req.context.organisationId],
+      )
+    ).rows[0];
+    if (!row) throw new NotFoundException('Lettre de mission introuvable');
+
+    const logo = await this.resolveLetterLogo(req.context.organisationId, row.logo_media_id);
+    const buffer = await buildMissionLetterPdf(row, logo);
+    const safeClient = String(row.client_name || 'client')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 40);
+    const filename = `Lettre_Mission_${String(row.reference).replace(/\//g, '-')}_${safeClient}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    );
+    res.send(buffer);
+  }
+
+  /* =====================================================================
+   * 2. IMPORT MASSIF FACTURES FNE (DGI CÔTE D'IVOIRE)
+   * ===================================================================== */
+  async listFneBatches(req: TenantRequest, query?: any) {
+    staff(req.context);
+    const page = Math.max(1, parseInt(String(query?.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(String(query?.pageSize ?? '10'), 10) || 10));
+    const offset = (page - 1) * pageSize;
+
+    const [countRes, itemsRes] = await Promise.all([
+      this.db.query(
+        'SELECT count(*)::int AS total FROM accounting_fne_batches WHERE organisation_id=$1',
+        [req.context.organisationId],
+      ),
+      this.db.query(
+        `SELECT * FROM accounting_fne_batches
+         WHERE organisation_id=$1
+         ORDER BY created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [req.context.organisationId, pageSize, offset],
+      ),
+    ]);
+    return {
+      items: itemsRes.rows,
+      total: countRes.rows[0]?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
+  async getFneBatch(req: TenantRequest, batchId: string, query?: any) {
+    staff(req.context);
+    const bid = id(batchId);
+    const page = Math.max(1, parseInt(String(query?.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, parseInt(String(query?.pageSize ?? '25'), 10) || 25));
+    const offset = (page - 1) * pageSize;
+
+    const batchRes = await this.db.query(
+      'SELECT * FROM accounting_fne_batches WHERE id=$1 AND organisation_id=$2',
+      [bid, req.context.organisationId],
+    );
+    if (!batchRes.rowCount) throw new NotFoundException('Lot FNE introuvable');
+
+    const [countRes, invRes] = await Promise.all([
+      this.db.query(
+        'SELECT count(*)::int AS total FROM accounting_fne_invoices WHERE organisation_id=$1 AND batch_id=$2',
+        [req.context.organisationId, bid],
+      ),
+      this.db.query(
+        `SELECT id, batch_id, filename, invoice_number, invoice_date, direction,
+                supplier_name, supplier_ncc, client_name, client_ncc, payment_mode,
+                total_ht, total_tva, other_taxes, total_ttc, tva_category, tva_rate,
+                journal_code, account_code, third_party_account,
+                is_asset_alert, arithmetic_ok, is_duplicate, notes
+         FROM accounting_fne_invoices
+         WHERE organisation_id=$1 AND batch_id=$2
+         ORDER BY invoice_date ASC, id ASC
+         LIMIT $3 OFFSET $4`,
+        [req.context.organisationId, bid, pageSize, offset],
+      ),
+    ]);
+    return {
+      batch: batchRes.rows[0],
+      invoices: invRes.rows,
+      total: countRes.rows[0]?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
+  async importFneInvoices(req: TenantRequest, body: any, files: any[]) {
+    staff(req.context);
+    if (!Array.isArray(files) || !files.length) {
+      throw new BadRequestException('Sélectionnez au moins un fichier PDF FNE.');
+    }
+    const orgId = req.context.organisationId;
+    const dossierName = optText(body?.dossier_name, 140) || 'Dossier Client FNE';
+    const dossierNcc = normalizeNcc(body?.dossier_ncc);
+
+    // Fetch existing FNE numbers in this organisation for duplicate detection
+    const existingRes = await this.db.query(
+      "SELECT invoice_number FROM accounting_fne_invoices WHERE organisation_id=$1 AND invoice_number <> ''",
+      [orgId],
+    );
+    const seenNumbers = new Set<string>(existingRes.rows.map((r: any) => String(r.invoice_number)));
+
+    const parsedList = [];
+    for (const file of files) {
+      if (!file?.buffer?.length) continue;
+      const filename = String(file.originalname || 'facture.pdf').slice(0, 180);
+      let rawText = '';
+      try {
+        const pdfData = await pdfParse(file.buffer);
+        rawText = pdfData?.text || '';
+      } catch {
+        rawText = '';
+      }
+      const parsed = parseFneInvoiceText(rawText, filename, dossierNcc);
+      const isDuplicate = Boolean(parsed.invoice_number && seenNumbers.has(parsed.invoice_number));
+      if (parsed.invoice_number) seenNumbers.add(parsed.invoice_number);
+      parsedList.push({ ...parsed, is_duplicate: isDuplicate });
+    }
+
+    if (!parsedList.length) {
+      throw new BadRequestException('Aucun fichier PDF exploitable reçu.');
+    }
+
+    const totalHt = parsedList.reduce((s, x) => s + (x.is_duplicate ? 0 : x.total_ht), 0);
+    const totalTva = parsedList.reduce((s, x) => s + (x.is_duplicate ? 0 : x.total_tva), 0);
+    const totalTtc = parsedList.reduce((s, x) => s + (x.is_duplicate ? 0 : x.total_ttc), 0);
+    const duplicatesCount = parsedList.filter((x) => x.is_duplicate).length;
+    const alertsCount = parsedList.filter((x) => x.is_asset_alert || !x.arithmetic_ok).length;
+
+    const client = await this.db.connect();
+    try {
+      await client.query('BEGIN');
+      const batch = (
+        await client.query(
+          `INSERT INTO accounting_fne_batches (
+             organisation_id, dossier_name, dossier_ncc, invoice_count,
+             total_ht, total_tva, total_ttc, duplicates_count, alerts_count, created_by
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+           RETURNING *`,
+          [
+            orgId,
+            dossierName,
+            dossierNcc,
+            parsedList.length,
+            totalHt,
+            totalTva,
+            totalTtc,
+            duplicatesCount,
+            alertsCount,
+            req.context.userId,
+          ],
+        )
+      ).rows[0];
+
+      const savedInvoices = [];
+      for (const inv of parsedList) {
+        const row = (
+          await client.query(
+            `INSERT INTO accounting_fne_invoices (
+               organisation_id, batch_id, filename, invoice_number, invoice_date, direction,
+               supplier_name, supplier_ncc, client_name, client_ncc, payment_mode,
+               total_ht, total_tva, other_taxes, total_ttc, tva_category, tva_rate,
+               journal_code, account_code, third_party_account,
+               is_asset_alert, arithmetic_ok, is_duplicate, notes, items
+             )
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb)
+             RETURNING *`,
+            [
+              orgId,
+              batch.id,
+              inv.filename,
+              inv.invoice_number,
+              inv.invoice_date,
+              inv.direction,
+              inv.supplier_name,
+              inv.supplier_ncc,
+              inv.client_name,
+              inv.client_ncc,
+              inv.payment_mode,
+              inv.total_ht,
+              inv.total_tva,
+              inv.other_taxes,
+              inv.total_ttc,
+              inv.tva_category,
+              inv.tva_rate,
+              inv.journal_code,
+              inv.account_code,
+              inv.third_party_account,
+              inv.is_asset_alert,
+              inv.arithmetic_ok,
+              inv.is_duplicate,
+              inv.notes,
+              JSON.stringify(inv.items),
+            ],
+          )
+        ).rows[0];
+        savedInvoices.push(row);
+      }
+
+      await client.query('COMMIT');
+      return { batch, invoices: savedInvoices };
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async updateFneInvoice(req: TenantRequest, invoiceId: string, body: any) {
+    staff(req.context);
+    const accountCode = body.account_code !== undefined ? optText(body.account_code, 20) : null;
+    const thirdParty = body.third_party_account !== undefined ? optText(body.third_party_account, 24) : null;
+    const journalCode = body.journal_code !== undefined ? optText(body.journal_code, 10) : null;
+    const direction =
+      body.direction && ['purchase', 'sale'].includes(body.direction) ? body.direction : null;
+    const res = await this.db.query(
+      `UPDATE accounting_fne_invoices
+       SET account_code = COALESCE($1, account_code),
+           third_party_account = COALESCE($2, third_party_account),
+           journal_code = COALESCE($3, journal_code),
+           direction = COALESCE($4, direction)
+       WHERE id=$5 AND organisation_id=$6
+       RETURNING *`,
+      [accountCode, thirdParty, journalCode, direction, id(invoiceId), req.context.organisationId],
+    );
+    if (!res.rowCount) throw new NotFoundException('Facture FNE introuvable');
+    return res.rows[0];
+  }
+
+  async deleteFneBatch(req: TenantRequest, batchId: string) {
+    manager(req.context);
+    const res = await this.db.query(
+      'DELETE FROM accounting_fne_batches WHERE id=$1 AND organisation_id=$2 RETURNING id',
+      [id(batchId), req.context.organisationId],
+    );
+    if (!res.rowCount) throw new NotFoundException('Lot FNE introuvable');
+    return { ok: true };
+  }
+
+  async exportFneBatch(req: TenantRequest, batchId: string, format: string, res: any) {
+    staff(req.context);
+    const bid = id(batchId);
+    const batch = (
+      await this.db.query(
+        'SELECT * FROM accounting_fne_batches WHERE id=$1 AND organisation_id=$2',
+        [bid, req.context.organisationId],
+      )
+    ).rows[0];
+    if (!batch) throw new NotFoundException('Lot FNE introuvable');
+
+    const invoices = (
+      await this.db.query(
+        `SELECT * FROM accounting_fne_invoices
+         WHERE organisation_id=$1 AND batch_id=$2 AND is_duplicate = false
+         ORDER BY invoice_date ASC, id ASC`,
+        [req.context.organisationId, bid],
+      )
+    ).rows;
+
+    const isSage = format === 'sage';
+    const sep = isSage ? '\t' : ';';
+    const headers = isSage
+      ? [
+          'Journal',
+          'DateJJMMAA',
+          'NumPiece',
+          'CompteGeneral',
+          'CompteTiers',
+          'Reference',
+          'Libelle',
+          'Sens',
+          'Montant',
+          'Debit',
+          'Credit',
+          'CodeTaxe',
+        ]
+      : [
+          'Journal',
+          'Date',
+          'CompteGeneral',
+          'CompteTiers',
+          'PieceFNE',
+          'Libelle',
+          'Debit',
+          'Credit',
+          'CodeTVA',
+        ];
+    const rows: string[][] = [];
+
+    const pushLine = (
+      journal: string,
+      isoDate: string,
+      pieceFne: string,
+      compteGen: string,
+      compteTiers: string,
+      rawLabel: string,
+      debit: number,
+      credit: number,
+      tvaCode: string,
+    ) => {
+      if (isSage) {
+        const isDebit = debit > 0;
+        rows.push([
+          toSageText(journal, 6).toUpperCase(),
+          toSageDate(isoDate),
+          toSagePiece(pieceFne),
+          toSageText(compteGen, 13),
+          toSageText(compteTiers, 17),
+          toSageText(pieceFne, 17),
+          toSageText(rawLabel, 35),
+          isDebit ? 'D' : 'C',
+          String(isDebit ? debit : credit),
+          String(debit),
+          String(credit),
+          toSageText(tvaCode, 5),
+        ]);
+      } else {
+        const dateFr = isoDate ? isoDate.split('-').reverse().join('/') : '';
+        rows.push([
+          journal,
+          dateFr,
+          compteGen,
+          compteTiers,
+          pieceFne,
+          rawLabel,
+          String(debit),
+          String(credit),
+          tvaCode,
+        ]);
+      }
+    };
+
+    for (const inv of invoices) {
+      const partyName = inv.direction === 'sale' ? inv.client_name : inv.supplier_name;
+      const label = `${inv.direction === 'sale' ? 'VTE' : 'ACH'} ${partyName}`.trim();
+      const ht = Number(inv.total_ht) || 0;
+      const tva = Number(inv.total_tva) || 0;
+      const ttc = Number(inv.total_ttc) || 0;
+      const tvaCode = Number(inv.tva_rate) > 0 ? 'TVA18' : 'EXO';
+      const rawJrn = String(inv.journal_code || '').toUpperCase();
+      const journalCode =
+        rawJrn === 'AC' ? 'ACHT' : rawJrn === 'VE' ? 'VTES' : rawJrn || (inv.direction === 'sale' ? 'VTES' : 'ACHT');
+
+      if (inv.direction === 'purchase') {
+        pushLine(journalCode, inv.invoice_date, inv.invoice_number, inv.account_code, '', label, ht, 0, tvaCode);
+        if (tva > 0) {
+          pushLine(journalCode, inv.invoice_date, inv.invoice_number, '445200', '', `TVA ${label}`, tva, 0, tvaCode);
+        }
+        pushLine(journalCode, inv.invoice_date, inv.invoice_number, '401100', inv.third_party_account, label, 0, ttc, tvaCode);
+      } else {
+        const saleAccount =
+          inv.account_code === '701100' && Number(inv.tva_rate) === 0 ? '701101' : inv.account_code;
+        pushLine(journalCode, inv.invoice_date, inv.invoice_number, '411100', inv.third_party_account, label, ttc, 0, tvaCode);
+        pushLine(journalCode, inv.invoice_date, inv.invoice_number, saleAccount, '', label, 0, ht, tvaCode);
+        if (tva > 0) {
+          pushLine(journalCode, inv.invoice_date, inv.invoice_number, '443100', '', `TVA ${label}`, 0, tva, tvaCode);
+        }
+      }
+    }
+
+    const safeName = String(batch.dossier_name || 'fne').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    if (isSage) {
+      // Sage Ligne 100 v7 expects ANSI/Latin1 without UTF-8 BOM and CRLF line endings
+      const textBody = rows.map((r) => r.join(sep)).join('\r\n') + '\r\n';
+      const filename = `SAGE100v7_FNE_${safeName}.txt`;
+      res.setHeader('Content-Type', 'text/plain; charset=windows-1252');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(Buffer.from(textBody, 'latin1'));
+    } else {
+      const content =
+        '\uFEFF' +
+        [
+          headers.join(sep),
+          ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep)),
+        ].join('\r\n');
+      const filename = `ecritures_FNE_${safeName}.csv`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(content);
+    }
+  }
+
+  /* =====================================================================
+   * 3. RELEVÉS BANCAIRES & RAPPROCHEMENT BANCAIRE
+   * ===================================================================== */
+  async listBankStatements(req: TenantRequest, query?: any) {
+    staff(req.context);
+    const page = Math.max(1, parseInt(String(query?.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(String(query?.pageSize ?? '10'), 10) || 10));
+    const offset = (page - 1) * pageSize;
+
+    const [countRes, itemsRes] = await Promise.all([
+      this.db.query(
+        'SELECT count(*)::int AS total FROM accounting_bank_statements WHERE organisation_id=$1',
+        [req.context.organisationId],
+      ),
+      this.db.query(
+        `SELECT id, organisation_id, dossier_name, bank_name, account_number, period_label, filename,
+                pages_found, pages_expected, missing_pages, is_scanned,
+                total_debit, total_credit, stated_debit, stated_credit, closing_balance,
+                jsonb_array_length(operations) AS operations_count,
+                (reconciliation IS NOT NULL) AS has_reconciliation,
+                created_at
+         FROM accounting_bank_statements
+         WHERE organisation_id=$1
+         ORDER BY created_at DESC
+         LIMIT $2 OFFSET $3`,
+        [req.context.organisationId, pageSize, offset],
+      ),
+    ]);
+    return {
+      items: itemsRes.rows,
+      total: countRes.rows[0]?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
+  async getBankStatement(req: TenantRequest, statementId: string, query?: any) {
+    staff(req.context);
+    const sid = id(statementId);
+    const opsPage = Math.max(1, parseInt(String(query?.opsPage ?? '1'), 10) || 1);
+    const opsPageSize = Math.min(100, Math.max(1, parseInt(String(query?.opsPageSize ?? '15'), 10) || 15));
+    const opsOffset = (opsPage - 1) * opsPageSize;
+
+    const row = (
+      await this.db.query(
+        `SELECT id, organisation_id, dossier_name, bank_name, account_number, period_label, filename,
+                pages_found, pages_expected, missing_pages, is_scanned,
+                total_debit, total_credit, stated_debit, stated_credit, closing_balance,
+                reconciliation, created_at,
+                jsonb_array_length(operations) AS operations_total,
+                COALESCE(
+                  (SELECT jsonb_agg(elem ORDER BY ord)
+                   FROM (
+                     SELECT elem, ord
+                     FROM jsonb_array_elements(operations) WITH ORDINALITY AS t(elem, ord)
+                     ORDER BY ord
+                     LIMIT $3 OFFSET $4
+                   ) sub),
+                  '[]'::jsonb
+                ) AS operations
+         FROM accounting_bank_statements
+         WHERE id=$1 AND organisation_id=$2`,
+        [sid, req.context.organisationId, opsPageSize, opsOffset],
+      )
+    ).rows[0];
+    if (!row) throw new NotFoundException('Relevé bancaire introuvable');
+    return {
+      ...row,
+      operations_page: opsPage,
+      operations_page_size: opsPageSize,
+    };
+  }
+
+  async importBankStatement(req: TenantRequest, body: any, file: any) {
+    staff(req.context);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Sélectionnez un fichier PDF ou CSV de relevé bancaire.');
+    }
+    const filename = String(file.originalname || 'releve.pdf').slice(0, 180);
+    const dossierName = optText(body?.dossier_name, 140) || 'Dossier Client Banque';
+    const isCsv =
+      /\.csv$/i.test(filename) ||
+      String(file.mimetype || '').includes('csv') ||
+      String(file.mimetype || '').includes('text/plain');
+
+    let parsed;
+    if (isCsv) {
+      parsed = parseBankStatementCsv(file.buffer.toString('utf8'), filename);
+    } else {
+      let rawText = '';
+      let numPages = 1;
+      try {
+        const pdfData = await pdfParse(file.buffer);
+        rawText = pdfData?.text || '';
+        numPages = pdfData?.numpages || 1;
+      } catch {
+        throw new BadRequestException('Impossible de lire ce fichier PDF.');
+      }
+      parsed = parseBankStatementText(rawText, numPages, filename);
+    }
+
+    const row = (
+      await this.db.query(
+        `INSERT INTO accounting_bank_statements (
+           organisation_id, dossier_name, bank_name, account_number, period_label, filename,
+           pages_found, pages_expected, missing_pages, is_scanned,
+           total_debit, total_credit, stated_debit, stated_credit, closing_balance,
+           operations, created_by
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15,$16::jsonb,$17)
+         RETURNING *`,
+        [
+          req.context.organisationId,
+          dossierName,
+          parsed.bank_name,
+          parsed.account_number,
+          parsed.period_label,
+          parsed.filename,
+          parsed.pages_found,
+          parsed.pages_expected,
+          JSON.stringify(parsed.missing_pages),
+          parsed.is_scanned,
+          parsed.total_debit,
+          parsed.total_credit,
+          parsed.stated_debit,
+          parsed.stated_credit,
+          parsed.closing_balance,
+          JSON.stringify(parsed.operations),
+          req.context.userId,
+        ],
+      )
+    ).rows[0];
+    return row;
+  }
+
+  async reconcileBankStatement(req: TenantRequest, statementId: string, file: any) {
+    staff(req.context);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('Importez un fichier CSV du Grand-Livre Banque (521).');
+    }
+    const stmt = await this.getBankStatement(req, statementId);
+    const ops = Array.isArray(stmt.operations) ? stmt.operations : [];
+    const result = reconcileBankWithLedger(ops, file.buffer.toString('utf8'));
+    const updated = (
+      await this.db.query(
+        `UPDATE accounting_bank_statements
+         SET reconciliation = $1::jsonb
+         WHERE id=$2 AND organisation_id=$3
+         RETURNING *`,
+        [JSON.stringify(result), stmt.id, req.context.organisationId],
+      )
+    ).rows[0];
+    return updated;
+  }
+
+  async deleteBankStatement(req: TenantRequest, statementId: string) {
+    manager(req.context);
+    const res = await this.db.query(
+      'DELETE FROM accounting_bank_statements WHERE id=$1 AND organisation_id=$2 RETURNING id',
+      [id(statementId), req.context.organisationId],
+    );
+    if (!res.rowCount) throw new NotFoundException('Relevé bancaire introuvable');
+    return { ok: true };
+  }
+
+  async exportBankStatement(req: TenantRequest, statementId: string, format: string, res: any) {
+    staff(req.context);
+    const stmt = await this.getBankStatement(req, statementId);
+    const ops = Array.isArray(stmt.operations) ? stmt.operations : [];
+    const isSage = format === 'sage';
+    const sep = isSage ? '\t' : ';';
+    const headers = [
+      'Journal',
+      'Date',
+      'CompteGeneral',
+      'Reference',
+      'Cheque',
+      'Libelle',
+      'Debit',
+      'Credit',
+    ];
+    const rows: string[][] = [];
+    const bankLedgerAccount = suggestBankLedgerAccount(stmt.bank_name);
+    const pushBankLine = (
+      isoDate: string,
+      compte: string,
+      ref: string,
+      chq: string,
+      rawLabel: string,
+      debit: number,
+      credit: number,
+    ) => {
+      if (isSage) {
+        const isDebit = debit > 0;
+        rows.push([
+          'BQUE',
+          toSageDate(isoDate),
+          toSagePiece(chq || ref),
+          toSageText(compte, 13),
+          '',
+          toSageText(ref, 17),
+          toSageText(rawLabel, 35),
+          isDebit ? 'D' : 'C',
+          String(isDebit ? debit : credit),
+          String(debit),
+          String(credit),
+          '',
+        ]);
+      } else {
+        const dateFr = isoDate ? String(isoDate).split('-').reverse().join('/') : '';
+        rows.push(['BQUE', dateFr, compte, ref, chq, rawLabel.slice(0, 60), String(debit), String(credit)]);
+      }
+    };
+
+    for (const op of ops) {
+      const debit = Number(op.debit) || 0;
+      const credit = Number(op.credit) || 0;
+      const label = String(op.description || '');
+      const ref = String(op.reference || '');
+      const chq = String(op.cheque_number || '');
+      const rawAccount = String(op.suggested_account || '');
+      const mappedAccount =
+        rawAccount === '631000'
+          ? '631800'
+          : rawAccount === '401000'
+            ? '401100'
+            : rawAccount === '411000'
+              ? '411100'
+              : rawAccount;
+      if (debit > 0) {
+        pushBankLine(op.date, mappedAccount || '401100', ref, chq, label, debit, 0);
+        pushBankLine(op.date, bankLedgerAccount, ref, chq, label, 0, debit);
+      } else if (credit > 0) {
+        pushBankLine(op.date, bankLedgerAccount, ref, chq, label, credit, 0);
+        pushBankLine(op.date, mappedAccount || '411100', ref, chq, label, 0, credit);
+      }
+    }
+
+    const safeName = String(stmt.dossier_name || 'banque').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    if (isSage) {
+      const textBody = rows.map((r) => r.join(sep)).join('\r\n') + '\r\n';
+      const filename = `SAGE100v7_BANQUE_${safeName}.txt`;
+      res.setHeader('Content-Type', 'text/plain; charset=windows-1252');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(Buffer.from(textBody, 'latin1'));
+    } else {
+      const content =
+        '\uFEFF' +
+        [
+          headers.join(sep),
+          ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep)),
+        ].join('\r\n');
+      const filename = `ecritures_BANQUE_${safeName}.csv`;
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.send(content);
+    }
+  }
+}

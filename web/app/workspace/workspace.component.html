@@ -179,6 +179,9 @@
               @if (vm.view === 'Site Vitrine' && vm.canManage) {
                 <kora-website-page />
               }
+              @if (vm.view === 'Cabinet' && vm.isAccountingOrg) {
+                <kora-accounting-page />
+              }
               @if (vm.role === 'admin') {
                 <kora-billing-page />
               }

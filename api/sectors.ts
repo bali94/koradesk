@@ -20,6 +20,9 @@ export const sectorTemplates = [
     },
     {
         id: 'education', label: 'Écoles et formation', categories: ['Général', 'Administration', 'Pédagogie', 'Maintenance', 'Informatique', 'Événements']
+    },
+    {
+        id: 'accounting', label: 'Cabinet d’expertise comptable', categories: ['Général', 'Tenue comptable', 'Déclarations fiscales (DGI)', 'Social & Paie (CNPS)', 'Audit & Révision', 'Rapprochement bancaire', 'Juridique & Secrétariat']
     }
 ];
 export function sectorTemplate(id: unknown) {

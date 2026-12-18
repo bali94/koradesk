@@ -1,0 +1,222 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFile,
+  UploadedFiles,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
+import { SessionGuard, TenantGuard } from '../../core/guards';
+import { TenantRequest } from '../../core/request.types';
+import { AccountingService } from './accounting.service';
+
+@Controller('accounting')
+@UseGuards(SessionGuard, TenantGuard)
+export class AccountingController {
+  constructor(private readonly service: AccountingService) {}
+
+  /* --- 1. Lettres de mission & Profil Cabinet --- */
+  @Get('mission-letters/defaults')
+  async getMissionLetterDefaults(@Req() req: TenantRequest) {
+    return this.service.getMissionLetterDefaults(req);
+  }
+
+  @Patch('settings')
+  async saveCabinetSettings(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.saveCabinetSettings(req, body);
+  }
+
+  @Post('logo')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 5242880,
+        files: 1,
+      },
+    }),
+  )
+  async uploadCabinetLogo(@Req() req: TenantRequest, @UploadedFile() file: any) {
+    return this.service.uploadCabinetLogo(req, file);
+  }
+
+  @Delete('logo')
+  async removeCabinetLogo(@Req() req: TenantRequest) {
+    return this.service.removeCabinetLogo(req);
+  }
+
+  @Get('mission-letters')
+  async listMissionLetters(@Req() req: TenantRequest, @Query() query: any) {
+    return this.service.listMissionLetters(req, query);
+  }
+
+  @Get('mission-letters/:id')
+  async getMissionLetter(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.getMissionLetter(req, id);
+  }
+
+  @Post('mission-letters')
+  async createMissionLetter(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.createMissionLetter(req, body);
+  }
+
+  @Patch('mission-letters/:id')
+  async updateMissionLetter(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateMissionLetter(req, id, body);
+  }
+
+  @Delete('mission-letters/:id')
+  async deleteMissionLetter(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.deleteMissionLetter(req, id);
+  }
+
+  @Get('mission-letters/:id/docx')
+  async downloadMissionLetterDocx(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Res() res: any,
+  ) {
+    return this.service.downloadMissionLetterDocx(req, id, res);
+  }
+
+  @Get('mission-letters/:id/pdf')
+  async downloadMissionLetterPdf(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Res() res: any,
+  ) {
+    return this.service.downloadMissionLetterPdf(req, id, res);
+  }
+
+  /* --- 2. Import Massif Factures FNE --- */
+  @Get('fne/batches')
+  async listFneBatches(@Req() req: TenantRequest, @Query() query: any) {
+    return this.service.listFneBatches(req, query);
+  }
+
+  @Get('fne/batches/:id')
+  async getFneBatch(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+  ) {
+    return this.service.getFneBatch(req, id, query);
+  }
+
+  @Post('fne/import')
+  @UseInterceptors(
+    FilesInterceptor('files', 100, {
+      limits: {
+        fileSize: 10485760,
+        files: 100,
+      },
+    }),
+  )
+  async importFneInvoices(
+    @Req() req: TenantRequest,
+    @Body() body: any,
+    @UploadedFiles() files: any[],
+  ) {
+    return this.service.importFneInvoices(req, body, files);
+  }
+
+  @Patch('fne/invoices/:id')
+  async updateFneInvoice(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateFneInvoice(req, id, body);
+  }
+
+  @Delete('fne/batches/:id')
+  async deleteFneBatch(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.deleteFneBatch(req, id);
+  }
+
+  @Get('fne/batches/:id/export')
+  async exportFneBatch(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query('format') format: string,
+    @Res() res: any,
+  ) {
+    return this.service.exportFneBatch(req, id, format || 'csv', res);
+  }
+
+  /* --- 3. Relevés Bancaires & Rapprochement --- */
+  @Get('bank/statements')
+  async listBankStatements(@Req() req: TenantRequest, @Query() query: any) {
+    return this.service.listBankStatements(req, query);
+  }
+
+  @Get('bank/statements/:id')
+  async getBankStatement(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+  ) {
+    return this.service.getBankStatement(req, id, query);
+  }
+
+  @Post('bank/import')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 15728640,
+        files: 1,
+      },
+    }),
+  )
+  async importBankStatement(
+    @Req() req: TenantRequest,
+    @Body() body: any,
+    @UploadedFile() file: any,
+  ) {
+    return this.service.importBankStatement(req, body, file);
+  }
+
+  @Post('bank/statements/:id/reconcile')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 10485760,
+        files: 1,
+      },
+    }),
+  )
+  async reconcileBankStatement(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @UploadedFile() file: any,
+  ) {
+    return this.service.reconcileBankStatement(req, id, file);
+  }
+
+  @Delete('bank/statements/:id')
+  async deleteBankStatement(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.deleteBankStatement(req, id);
+  }
+
+  @Get('bank/statements/:id/export')
+  async exportBankStatement(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query('format') format: string,
+    @Res() res: any,
+  ) {
+    return this.service.exportBankStatement(req, id, format || 'csv', res);
+  }
+}

@@ -140,6 +140,10 @@ export class DemoState {
       (window.navigator as any)?.standalone === true
     );
   }
+  isAppDomain(): boolean {
+    if (typeof window === 'undefined') return false;
+    return window.location.hostname.toLowerCase() === 'app.koradesk.net';
+  }
   isPublicSite(): boolean {
     if (typeof window === 'undefined') return false;
     const path = window.location.pathname.replace(/\/+$/, '') || '/';
@@ -151,6 +155,7 @@ export class DemoState {
     if (
       host !== 'koradesk.net' &&
       host !== 'www.koradesk.net' &&
+      host !== 'app.koradesk.net' &&
       host !== 'localhost' &&
       host !== '127.0.0.1' &&
       !/^[0-9.]+$/.test(host)
@@ -165,12 +170,13 @@ export class DemoState {
     const hash = window.location.hash.replace(/^#/, '');
 
     const isStandalone = this.isStandalone();
-    const isWorkspace = path === '/workspace' || hash === 'workspace' || isStandalone;
+    const isAppHost = this.isAppDomain();
+    const isWorkspace = path === '/workspace' || hash === 'workspace' || isStandalone || isAppHost;
     const isDemo = path === '/demo' || hash === 'demo';
 
     return {
       localWorkspace: __KORA_LOCAL__ && isWorkspace,
-      inApp: !isStandalone && isDemo,
+      inApp: !isStandalone && !isAppHost && isDemo,
     };
   }
   localWorkspace = false;

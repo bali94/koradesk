@@ -1,4 +1,4 @@
-const CACHE_NAME = 'koradesk-v18';
+const CACHE_NAME = 'koradesk-v20';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

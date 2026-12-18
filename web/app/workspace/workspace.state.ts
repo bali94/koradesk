@@ -134,6 +134,13 @@ export class WorkspaceState {
       (window.navigator as any)?.standalone === true
     );
   }
+  get isAppDomain(): boolean {
+    if (typeof window === 'undefined') return false;
+    return window.location.hostname.toLowerCase() === 'app.koradesk.net';
+  }
+  get marketingUrl(): string {
+    return this.isAppDomain ? 'https://www.koradesk.net' : '/';
+  }
   tabIcon(tab: string): string {
     switch (tab) {
       case 'Tableau de bord':

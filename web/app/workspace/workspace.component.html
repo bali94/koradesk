@@ -1,9 +1,9 @@
 @if (!vm.user) {
   <header class="site-nav">
-    <a class="brand" [href]="vm.isStandalone ? '/workspace' : '/'"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a
+    <a class="brand" [href]="vm.isStandalone || vm.isAppDomain ? '/' : vm.marketingUrl"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a
     ><span class="demo-label">ESPACE DE GESTION</span>
     @if (!vm.isStandalone) {
-      <a href="/">Site vitrine</a>
+      <a [href]="vm.marketingUrl">Site vitrine</a>
     }
   </header>
   <main class="live-main auth-container">

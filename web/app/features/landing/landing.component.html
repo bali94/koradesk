@@ -250,7 +250,7 @@
       <p>
         Chaque entreprise, cabinet ou groupe a des besoins spécifiques (taille d’équipe, nombre de sociétés, accompagnement).<br />
         Échangeons directement pour vous proposer une offre sur mesure incluant la plateforme complète et votre <strong>site web vitrine connecté</strong>.<br />
-        Contact direct : <a href="https://wa.me/2250701006853" target="_blank" rel="noopener" style="text-decoration: underline; font-weight: 700;">WhatsApp 07 01 00 68 53</a> ou <a href="mailto:koradesksupport@gmail.com" style="text-decoration: underline; font-weight: 700;">koradesksupport@gmail.com</a>.
+        Contact direct : <a href="tel:+2250701006853" style="text-decoration: underline; font-weight: 700;">📞 +225 07 01 00 68 53</a> · <a href="https://wa.me/2250701006853" target="_blank" rel="noopener" style="text-decoration: underline; font-weight: 700;">💬 WhatsApp 07 01 00 68 53</a> · <a href="mailto:contact@koradesk.net" style="text-decoration: underline; font-weight: 700;">✉️ contact@koradesk.net</a> · Support : <a href="mailto:support@koradesk.net" style="text-decoration: underline; font-weight: 700;">support@koradesk.net</a>.
       </p>
     </div>
     <div class="plans">
@@ -265,16 +265,30 @@
               <li>✓ {{ f }}</li>
             }
           </ul>
-          <a
-            class="btn"
-            [class.dark]="p.name !== 'Cabinets & PME Structurées'"
-            [class.whatsapp]="p.name === 'Cabinets & PME Structurées'"
-            href="https://wa.me/2250701006853"
-            target="_blank"
-            rel="noopener"
-          >
-            💬 Discuter sur WhatsApp <span>↗</span>
-          </a>
+          <div style="display: flex; flex-direction: column; gap: 10px; width: 100%;">
+            <a
+              class="btn whatsapp"
+              href="https://wa.me/2250701006853"
+              target="_blank"
+              rel="noopener"
+              style="width: 100%;"
+            >
+              💬 WhatsApp : 07 01 00 68 53 <span>↗</span>
+            </a>
+            <a
+              class="btn dark"
+              [href]="'mailto:contact@koradesk.net?subject=Demande%20de%20devis%20KoraDesk%20-%20' + p.name"
+              style="width: 100%;"
+            >
+              ✉️ contact&#64;koradesk.net <span>↗</span>
+            </a>
+            <a
+              href="tel:+2250701006853"
+              style="text-align: center; font-size: 13px; font-weight: 600; color: inherit; opacity: 0.85;"
+            >
+              📞 Appeler : +225 07 01 00 68 53
+            </a>
+          </div>
         </article>
       }
     </div>
@@ -285,18 +299,21 @@
     <div class="closing-actions" style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;">
       <button class="btn" style="background: white; color: var(--primary); font-weight: 700;" (click)="vm.openApp()">⚡ Tester la démo interactive <span>↗</span></button>
       <a class="btn whatsapp" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
+      <a class="btn" style="background: rgba(255,255,255,0.16); color: white; border-color: rgba(255,255,255,0.4);" href="mailto:contact@koradesk.net">✉️ contact&#64;koradesk.net</a>
+      <a class="btn" style="background: rgba(255,255,255,0.16); color: white; border-color: rgba(255,255,255,0.4);" href="tel:+2250701006853">📞 +225 07 01 00 68 53</a>
     </div>
-    <p>Déploiement rapide · Accompagnement & support dédiés · COMMIT SOLUTIONS SARL</p>
+    <p>Déploiement rapide · Support : support&#64;koradesk.net · COMMIT SOLUTIONS SARL</p>
   </section>
 </main>
 <footer>
-  <a class="brand" href="/" (click)="$event.preventDefault(); vm.home()"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a><span>Vos demandes, vos projets, vos équipes.</span>
+  <a class="brand" href="/" (click)="$event.preventDefault(); vm.home()"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a>
+  <span>📞 <a href="tel:+2250701006853" style="text-decoration: underline;">+225 07 01 00 68 53</a> · ✉️ <a href="mailto:contact@koradesk.net" style="text-decoration: underline;">contact&#64;koradesk.net</a> · 🛠️ <a href="mailto:support@koradesk.net" style="text-decoration: underline;">support&#64;koradesk.net</a></span>
   <div>
     <button
       (click)="
         vm.showInfo(
           'Contact & Données Légales — COMMIT SOLUTIONS SARL',
-          'Éditeur officiel de la plateforme KoraDesk : COMMIT SOLUTIONS SARL (Capital social : 1 000 000 FCFA). Siège social : Abidjan, Cocody Riviera Palmeraie, Immeuble WALEBO 1, Lot 432. IDU : CI-2025-0041550 A · RCCM : CI-ABJ-03-2025-B12-04573 · Centre des Impôts : SAID RIVIERA 2. Pour toute souscription d’abonnement ou assistance technique : WhatsApp / Téléphone : 07 01 00 68 53 (+225 07 01 00 68 53) | Email : koradesksupport@gmail.com.'
+          'Éditeur officiel de la plateforme KoraDesk : COMMIT SOLUTIONS SARL (Capital social : 1 000 000 FCFA). Siège social : Abidjan, Cocody Riviera Palmeraie, Immeuble WALEBO 1, Lot 432. IDU : CI-2025-0041550 A · RCCM : CI-ABJ-03-2025-B12-04573 · Centre des Impôts : SAID RIVIERA 2. Pour toute souscription d’abonnement ou assistance technique : WhatsApp / Téléphone : 07 01 00 68 53 (+225 07 01 00 68 53) | Contact commercial : contact@koradesk.net | Support technique : support@koradesk.net.'
         )
       "
     >

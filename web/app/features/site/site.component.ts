@@ -124,6 +124,7 @@ export class PublicSiteComponent implements OnInit {
     if (
       host !== 'koradesk.net' &&
       host !== 'www.koradesk.net' &&
+      host !== 'app.koradesk.net' &&
       host !== 'localhost' &&
       host !== '127.0.0.1' &&
       !/^[0-9.]+$/.test(host)

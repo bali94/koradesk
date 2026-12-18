@@ -36,8 +36,11 @@ export class WebsiteComponent implements OnDestroy {
   get publicUrl(): string {
     const slug = this.vm.website?.slug || 'mon-entreprise';
     if (typeof window !== 'undefined') {
-      const origin = window.location.origin;
-      return `${origin}/site/${slug}`;
+      const host = window.location.hostname.toLowerCase();
+      if (host === 'app.koradesk.net') {
+        return `https://www.koradesk.net/site/${slug}`;
+      }
+      return `${window.location.origin}/site/${slug}`;
     }
     return `https://www.koradesk.net/site/${slug}`;
   }

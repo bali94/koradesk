@@ -1,0 +1,9 @@
+node_modules
+dist
+api-dist
+.git
+.env*
+.openai
+.sites-runtime
+*.zip
+*.tar.gz

@@ -1,0 +1,308 @@
+<header class="site-nav">
+  <a class="brand" href="/" (click)="$event.preventDefault(); vm.home()"
+    ><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk"
+  /></a>
+  <nav>
+    <a (click)="scrollTo('fonctionnalites')" style="cursor: pointer;">Fonctionnalités</a>
+    <a (click)="scrollTo('solutions')" style="cursor: pointer;">Solutions</a>
+    <a (click)="scrollTo('contact')" style="cursor: pointer;">Offre sur mesure</a>
+  </nav>
+  <div class="site-nav-actions">
+    @if (vm.localEnabled) {
+      <a class="btn small" href="/workspace" (click)="$event.preventDefault(); vm.openWorkspace()">Espace Entreprise</a>
+    }
+    <button class="btn dark small" (click)="vm.openApp()">Explorer la démo <span>↗</span></button>
+    <a class="btn whatsapp small" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
+  </div>
+</header>
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <span class="eyebrow"
+        ><span class="tiny-square"></span> POUR LES DIRIGEANTS ET LES ÉQUIPES QUI FONT AVANCER
+        L’ENTREPRISE.</span
+      >
+      <h1>Vos priorités.<br />Des équipes <em>alignées.</em></h1>
+      <p>
+        Qui fait quoi ? Où en sont les projets ? Combien de temps passé ? Retrouvez les demandes, les
+        responsables, la messagerie instantanée d’équipe et le suivi du temps dans un même espace fluide.
+      </p>
+      <div class="hero-actions">
+        <button class="btn dark" (click)="vm.openApp()">Tester la démo en direct <span>↗</span></button>
+        <a class="btn whatsapp" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
+        <button class="text-link" (click)="scrollTo('contact')">Demander un devis <span>↓</span></button>
+      </div>
+      <div class="hero-notes">
+        <span>Pointage Arrivée / Départ</span><span>Temps Projets & Employés</span><span>Synthèses Mois & An</span><span>Chat Teams</span>
+      </div>
+    </div>
+    <div class="hero-preview">
+      <div class="preview-top">
+        <span class="mini-brand">K<span>KoraDesk</span></span
+        ><button class="preview-demo" (click)="vm.openApp()" title="Lancer la démonstration interactive" style="background: none; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: inherit; padding: 3px 10px; cursor: pointer; font-size: 11px; font-weight: 600;">DÉMO EN DIRECT ↗</button><span class="avatar">AK</span>
+      </div>
+      <div class="preview-body">
+        <aside class="preview-side">
+          <span title="Tableau de bord">📊</span><span class="active-icon" title="Tickets">🎫</span><span title="Board">▦</span><span title="Projets">📁</span><span title="Pointage & Feuilles d’heures">◷</span><span title="Chronomètre">⏱️</span><span title="Messagerie">💬</span>
+        </aside>
+        <div class="preview-work">
+          <div class="preview-heading">
+            <div>
+              <span class="micro">ESPACE COLLABORATIF · KORADESK</span>
+              <h3>Vos équipes et vos demandes, bien coordonnées.</h3>
+            </div>
+            <span class="mini-plus">+</span>
+          </div>
+          <div class="preview-stats">
+            <div><strong>06</strong><span>Demandes</span></div>
+            <div><strong>02</strong><span>En cours</span></div>
+            <div><strong class="green-text">02</strong><span>Résolues</span></div>
+            <div><strong style="color: var(--primary);">03</strong><span>Non lus</span></div>
+          </div>
+          <div class="mini-board">
+            @for (col of vm.previewCols; track col.name) {
+              <div class="mini-col">
+                <div class="mini-col-title">{{ col.name }} <span>2</span></div>
+                @for (t of col.cards; track t.title) {
+                  <div class="mini-card">
+                    <span class="tag" [class.urgent]="t.tag === 'Haute' || t.tag === 'Critique'">{{ t.tag }}</span>
+                    <h4>{{ t.title }}</h4>
+                    <div class="mini-meta">
+                      <span>{{ t.id }} · {{ t.time }}</span
+                      ><span class="avatar tiny">{{ t.owner }}</span>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      </div>
+      <div class="preview-bottom">
+        <span>✓ Pointage Arrivée/Départ, Temps par Projet et Bilans d'heures intégrés.</span><span>Données sécurisées & isolées.</span>
+      </div>
+    </div>
+  </section>
+  <section class="sector-strip">
+    <span>UN MÊME ESPACE.<br /><strong>PLUSIEURS FAÇONS D’AVANCER.</strong></span
+    ><b>Entreprises & PME</b><b>Industrie & Ateliers</b><b>Cabinets & Conseil</b><b>Associations & ONG</b
+    ><b>Écoles & Formation</b>
+  </section>
+  <section id="fonctionnalites" class="features section">
+    <div class="section-title">
+      <div>
+        <span class="eyebrow">01 / UNE SUITE COLLABORATIVE COMPLÈTE</span>
+        <h2>Centralisez tout.<br />Faites avancer vos équipes.</h2>
+      </div>
+      <p>
+        Finis les canaux dispersés et les heures non tracées.<br />
+        Tickets, chat d'équipe, pointage arrivée/départ, temps par projet et bilans d’heures par employé dans un seul outil.
+      </p>
+    </div>
+    <div class="feature-grid">
+      <article class="feature">
+        <span class="feature-icon">🎫</span>
+        <h3>Demandes & Tiroir latéral rapide</h3>
+        <p>
+          Ouvrez les tickets en 1 clic dans un volet latéral coulissant. Attribuez un responsable, joignez des fichiers et commentez avec mentions &#64;nom.
+        </p>
+        <div class="sample-ticket">
+          <span class="tag urgent">Critique</span><strong>Intervention serveur & réseau</strong>
+          <div><span>Support · Sarah Traoré</span><span class="avatar tiny">ST</span></div>
+        </div>
+      </article>
+
+      <article class="feature">
+        <span class="feature-icon">💬</span>
+        <h3>Chat direct & Groupes Teams-style</h3>
+        <p>
+          Échangez en temps réel sans quitter votre espace : discussions privées 1-à-1, canaux par projet, statuts de présence et badges de non lus par collègue.
+        </p>
+        <div class="sample-chat-preview">
+          <div class="sample-chat-peer">
+            <span class="avatar tiny">MK</span>
+            <div><strong>Marc Dubois</strong> <small>En ligne</small></div>
+            <span class="teams-unread-badge">2</span>
+          </div>
+          <p class="sample-chat-msg">« Devis client validé, intervention prête ! »</p>
+        </div>
+      </article>
+
+      <article class="feature">
+        <span class="feature-icon">⏱️</span>
+        <h3>Temps de travail, Présence & Projets</h3>
+        <p>
+          Pointez l'heure d'arrivée et l'heure de départ de chaque collaborateur (badgeuse 🟢/🔴). Suivez le temps passé par projet et consultez les synthèses par employé par jour, mois ou année, exportables sur Excel/CSV.
+        </p>
+        <div class="sample-attendance-preview">
+          <div class="attendance-times-row">
+            <span class="pill-arrival">🟢 Arrivée 08:15</span>
+            <span class="pill-arrow">→</span>
+            <span class="pill-departure">🔴 Départ 17:30</span>
+            <strong class="pill-total">⏱️ 8h 15m</strong>
+          </div>
+          <div class="attendance-projects-box">
+            <div class="project-tag-item">
+              <span class="proj-name">📦 Refonte Réseau :</span>
+              <strong class="proj-hours">4h 30m</strong>
+            </div>
+            <div class="project-tag-item">
+              <span class="proj-name">🛠️ Maintenance Climatisation :</span>
+              <strong class="proj-hours">3h 45m</strong>
+            </div>
+          </div>
+          <div class="attendance-employee-summary">
+            <div class="summary-emp-info">
+              <span class="avatar tiny">ST</span>
+              <span><strong>Sarah Traoré</strong> · <em>Bilan mensuel</em></span>
+            </div>
+            <span class="summary-badge-hours">162h / mois (1 840h / an)</span>
+          </div>
+          <small class="attendance-note">Filtres RH par employé · Vues Jour / Mois / Année · Export Excel</small>
+        </div>
+      </article>
+
+      <article class="feature">
+        <span class="feature-icon">▦</span>
+        <h3>Tableau Kanban en glisser-déposer</h3>
+        <p>
+          Visualisez l’avancement en un coup d’œil. Déplacez vos cartes par glisser-déposer entre À traiter, En cours, Résolu et Clôturé.
+        </p>
+        <div class="status-path">
+          <span>À traiter</span><span>En cours</span><span>Résolu ✓</span>
+        </div>
+      </article>
+
+      <article class="feature">
+        <span class="feature-icon">📁</span>
+        <h3>Projets structurés & Jalons</h3>
+        <p>
+          Coordonnez les grands chantiers, livraisons clients ou ouvertures de sites avec des jalons d'avancement et des pourcentages de progression partagés.
+        </p>
+        <div class="milestone-demo">
+          <span>✓ Audit & cadrage initial</span>
+          <div class="progress"><i style="width: 75%"></i></div>
+          <span>Prochaine étape : Déploiement client (75%)</span>
+        </div>
+      </article>
+
+      <article class="feature">
+        <span class="feature-icon">🛡️</span>
+        <h3>Portail Demandeur & Rôles RH</h3>
+        <p>
+          Offrez à vos clients un portail dédié avec stepper de progression (Reçue -> En cours -> Résolue) et contrôlez les accès selon les rôles (Admin, Manager, Membre).
+        </p>
+        <div class="stepper-mini">
+          <span class="step-mini active">1. Reçue</span>
+          <span class="step-mini active">2. En cours</span>
+          <span class="step-mini active">3. Résolue</span>
+          <span class="step-mini">4. Clôturée</span>
+        </div>
+      </article>
+    </div>
+  </section>
+  <section id="solutions" class="solutions section">
+    <div>
+      <span class="eyebrow">02 / VOTRE MÉTIER, VOTRE ESPACE</span>
+      <h2>Un même outil.<br />Vos façons de travailler.</h2>
+      <p>
+        Services internes, interventions, projets clients ou missions terrain : chaque organisation
+        garde ses repères.
+      </p>
+      <div class="segment sector-segment">
+        @for (s of vm.useCases; track s.id) {
+          <button
+            [class.selected]="vm.sector === s.id"
+            [attr.aria-pressed]="vm.sector === s.id"
+            (click)="vm.sector = s.id"
+          >
+            {{ s.label }}
+          </button>
+        }
+      </div>
+    </div>
+    <article class="solution-card">
+      <span class="eyebrow">{{ vm.activeUseCase.label }}</span>
+      <h3>{{ vm.activeUseCase.title }}</h3>
+      <p>{{ vm.activeUseCase.description }}</p>
+      <ul>
+        @for (example of vm.activeUseCase.examples; track example) {
+          <li>{{ example }}</li>
+        }
+      </ul>
+      <p class="sector-note">
+        Un socle commun : tickets avec tiroir latéral, messagerie d’équipe, pointage arrivée/départ, temps par projet & employé, board Kanban, projets et jalons.
+      </p>
+      <button
+        class="text-link"
+        (click)="scrollTo('tarifs')"
+      >
+        Découvrir nos forfaits adaptés <span>↓</span>
+      </button>
+    </article>
+  </section>
+  <section id="contact" class="section pricing">
+    <div class="section-title">
+      <div>
+        <span class="eyebrow">03 / ACCOMPAGNEMENT SUR MESURE</span>
+        <h2>Une formule adaptée<br />à votre organisation.</h2>
+      </div>
+      <p>
+        Chaque entreprise, cabinet ou groupe a des besoins spécifiques (taille d’équipe, nombre de sociétés, accompagnement).<br />
+        Échangeons directement pour vous proposer une offre sur mesure incluant la plateforme complète et votre <strong>site web vitrine connecté</strong>.<br />
+        Contact direct : <a href="https://wa.me/2250701006853" target="_blank" rel="noopener" style="text-decoration: underline; font-weight: 700;">WhatsApp 07 01 00 68 53</a> ou <a href="mailto:koradesksupport@gmail.com" style="text-decoration: underline; font-weight: 700;">koradesksupport@gmail.com</a>.
+      </p>
+    </div>
+    <div class="plans">
+      @for (p of vm.plans; track p.name) {
+        <article class="plan" [class.featured]="p.name === 'Cabinets & PME Structurées'">
+          <span class="eyebrow">{{ p.label }}</span>
+          <h3>{{ p.name }}</h3>
+          <div class="plan-price">{{ p.price }} <small class="plan-period">{{ p.period }}</small></div>
+          <p>{{ p.description }}</p>
+          <ul>
+            @for (f of p.features; track f) {
+              <li>✓ {{ f }}</li>
+            }
+          </ul>
+          <a
+            class="btn"
+            [class.dark]="p.name !== 'Cabinets & PME Structurées'"
+            [class.whatsapp]="p.name === 'Cabinets & PME Structurées'"
+            href="https://wa.me/2250701006853"
+            target="_blank"
+            rel="noopener"
+          >
+            💬 Discuter sur WhatsApp <span>↗</span>
+          </a>
+        </article>
+      }
+    </div>
+  </section>
+  <section class="closing">
+    <span class="eyebrow">UNE ÉQUIPE. UN CAP COMMUN.</span>
+    <h2>Passez à la vitesse supérieure.<br />Équipez votre entreprise.</h2>
+    <div class="closing-actions" style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;">
+      <button class="btn" style="background: white; color: var(--primary); font-weight: 700;" (click)="vm.openApp()">⚡ Tester la démo interactive <span>↗</span></button>
+      <a class="btn whatsapp" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
+    </div>
+    <p>Déploiement rapide · Accompagnement & support dédiés · COMMIT SOLUTIONS SARL</p>
+  </section>
+</main>
+<footer>
+  <a class="brand" href="/" (click)="$event.preventDefault(); vm.home()"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a><span>Vos demandes, vos projets, vos équipes.</span>
+  <div>
+    <button
+      (click)="
+        vm.showInfo(
+          'Contact & Données Légales — COMMIT SOLUTIONS SARL',
+          'Éditeur officiel de la plateforme KoraDesk : COMMIT SOLUTIONS SARL (Capital social : 1 000 000 FCFA). Siège social : Abidjan, Cocody Riviera Palmeraie, Immeuble WALEBO 1, Lot 432. IDU : CI-2025-0041550 A · RCCM : CI-ABJ-03-2025-B12-04573 · Centre des Impôts : SAID RIVIERA 2. Pour toute souscription d’abonnement ou assistance technique : WhatsApp / Téléphone : 07 01 00 68 53 (+225 07 01 00 68 53) | Email : koradesksupport@gmail.com.'
+        )
+      "
+    >
+      Contact</button
+    ><a href="./confidentialite.html">Confidentialité</a
+    ><a href="./conditions.html">Conditions & paiement</a
+    ><a href="./mentions-legales.html">Mentions légales</a><a href="./cookies.html">Cookies</a>
+  </div>
+</footer>

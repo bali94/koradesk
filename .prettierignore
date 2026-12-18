@@ -1,0 +1,8 @@
+node_modules
+dist
+api-dist
+package-lock.json
+api/migrations
+api/schema.sql
+.openai
+.sites-runtime

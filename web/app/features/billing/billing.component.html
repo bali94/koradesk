@@ -1,0 +1,32 @@
+@if (vm.view === 'Abonnement') {
+  <section class="panel">
+    <h1>Abonnement</h1>
+    @if (vm.subscription) {
+      <p>
+        Forfait : <strong>{{ vm.subscription.plan }}</strong>
+      </p>
+      <p>
+        État : <strong>{{ vm.subscription.status }}</strong>
+      </p>
+      <p>
+        Accès autorisé : <strong>{{ vm.subscription.accessAllowed ? 'Oui' : 'Non' }}</strong>
+      </p>
+      <p>Fin de l’essai : {{ vm.subscription.trial_ends_at?.slice(0, 10) || '—' }}</p>
+      <p>Réglé jusqu’au : {{ vm.subscription.paid_through?.slice(0, 10) || '—' }}</p>
+      <p>Délai de grâce : {{ vm.subscription.grace_days }} jours</p>
+    }
+    <div style="margin-top: 24px; padding: 18px; background: #f8fafc; border: 1px solid #d9e4f1; border-radius: 8px;">
+      <h3 style="margin: 0 0 10px; font-size: 16px;">Contact Abonnements & Renouvellement</h3>
+      <p style="margin: 0 0 10px; font-size: 13.5px;">
+        Pour activer, renouveler ou adapter votre abonnement selon les besoins de votre organisation :
+      </p>
+      <ul style="margin: 0 0 12px; padding-left: 20px; font-size: 13.5px; line-height: 1.8;">
+        <li><strong>WhatsApp / Téléphone :</strong> <a href="https://wa.me/2250701006853" target="_blank" rel="noopener">07 01 00 68 53 (+225 07 01 00 68 53)</a></li>
+        <li><strong>Email :</strong> <a href="mailto:koradesksupport@gmail.com">koradesksupport@gmail.com</a></li>
+      </ul>
+      <p style="margin: 0; font-size: 12.5px; color: var(--muted);">
+        Éditeur : <strong>COMMIT SOLUTIONS SARL</strong> (Cocody Riviera Palmeraie). Règlement par Virement, Mobile Money (Wave, Orange, MTN, Moov) ou Espèces avec délivrance d’un reçu officiel d’encaissement.
+      </p>
+    </div>
+  </section>
+}

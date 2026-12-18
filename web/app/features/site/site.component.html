@@ -1,0 +1,254 @@
+<div
+  class="public-site-wrapper"
+  [style.--brand-primary]="website?.primary_color || '#0f172a'"
+  [style.--brand-secondary]="website?.secondary_color || '#2563eb'"
+>
+  @if (isDemo) {
+    <div class="demo-preview-banner">
+      <span>⚡ <strong>Prévisualisation en direct</strong> — Les demandes soumises sur ce site génèrent instantanément un ticket dans KoraDesk !</span>
+      <button class="btn small lime" (click)="backToKoraDesk()">← Retourner au tableau de bord démo</button>
+    </div>
+  }
+
+  @if (loading) {
+    <div class="public-site-loading">
+      <div class="kora-spinner"></div>
+      <p>Chargement du site vitrine…</p>
+    </div>
+  } @else if (error) {
+    <div class="public-site-error card">
+      <h2>Site indisponible</h2>
+      <p>{{ error }}</p>
+      <button type="button" class="btn dark" (click)="backToHome()">Retourner à l'accueil KoraDesk</button>
+    </div>
+  } @else {
+    <!-- Navigation supérieure -->
+    <header class="pub-header">
+      <div class="pub-header-inner">
+        <a class="pub-brand" (click)="scrollTo('accueil')" style="cursor: pointer;">
+          @if (website?.logo_url) {
+            <img [src]="website?.logo_url" [alt]="website?.title" class="pub-logo-img" />
+          } @else {
+            <span class="pub-logo-badge">{{ (website?.title || 'KD').slice(0, 2).toUpperCase() }}</span>
+          }
+          <span class="pub-brand-name">{{ website?.title }}</span>
+        </a>
+
+        <nav class="pub-nav">
+          <a (click)="scrollTo('accueil')" style="cursor: pointer;">Accueil</a>
+          <a (click)="scrollTo('a-propos')" style="cursor: pointer;">À propos</a>
+          <a (click)="scrollTo('services')" style="cursor: pointer;">Prestations</a>
+          @if (posts.length > 0) {
+            <a (click)="scrollTo('actualites')" style="cursor: pointer;">Actualités</a>
+          }
+          <a (click)="scrollTo('contact')" class="pub-nav-cta" style="cursor: pointer;">Contact & Devis</a>
+        </nav>
+
+        <div class="pub-quick-contact">
+          @if (website?.email) {
+            <a [href]="'mailto:' + website?.email" class="pub-btn-email" title="Envoyer un email">
+              ✉️ <span class="hide-mobile">{{ website?.email }}</span>
+            </a>
+          }
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <!-- Hero Section -->
+      <section id="accueil" class="pub-hero">
+        <div class="pub-hero-content">
+          <span class="pub-eyebrow">SITE OFFICIEL</span>
+          <h1 class="pub-hero-title">{{ website?.title }}</h1>
+          <p class="pub-hero-tagline">{{ website?.tagline }}</p>
+          <div class="pub-hero-actions">
+            <a (click)="scrollTo('contact')" class="btn primary-action" style="cursor: pointer;">Demander un devis / Contact <span>↓</span></a>
+            @if (website?.email) {
+              <a [href]="'mailto:' + website?.email" class="btn email-action">
+                ✉️ Écrire par email
+              </a>
+            }
+          </div>
+        </div>
+      </section>
+
+      <!-- Section Qui sommes-nous -->
+      <section id="a-propos" class="pub-section">
+        <div class="pub-container">
+          <div class="pub-section-header">
+            <span class="pub-section-tag">QUI SOMMES-NOUS</span>
+            <h2>Présentation & Engagements</h2>
+          </div>
+          <div class="pub-about-card">
+            <p class="pub-about-text">{{ website?.about_text }}</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section Services & Prestations -->
+      <section id="services" class="pub-section alt-bg">
+        <div class="pub-container">
+          <div class="pub-section-header">
+            <span class="pub-section-tag">NOS EXPERTISES</span>
+            <h2>Nos Prestations de Services</h2>
+            <p class="pub-section-sub">Des solutions fiables et adaptées à vos besoins professionnels.</p>
+          </div>
+
+          <div class="pub-services-grid">
+            @for (s of website?.services || []; track $index) {
+              <div class="pub-service-card">
+                <div class="service-icon-box">✓</div>
+                <h3>{{ s.title }}</h3>
+                <p>{{ s.description }}</p>
+                <a (click)="scrollTo('contact')" class="service-inquire-link" style="cursor: pointer;">Demander un devis pour ce service →</a>
+              </div>
+            }
+            @if (!website?.services?.length) {
+              <p class="muted center">Prestations disponibles sur demande de devis.</p>
+            }
+          </div>
+        </div>
+      </section>
+
+      <!-- Section Actualités (si disponibles) -->
+      @if (posts.length > 0) {
+        <section id="actualites" class="pub-section">
+          <div class="pub-container">
+            <div class="pub-section-header">
+              <span class="pub-section-tag">ACTUALITÉS</span>
+              <h2>Nos Dernières Publications & Réalisations</h2>
+            </div>
+
+            <div class="pub-posts-grid">
+              @for (p of visiblePosts; track p.id) {
+                <article class="pub-post-card">
+                  @if (p.media_url && p.media_type === 'image') {
+                    <img [src]="p.media_url" [alt]="p.title" loading="lazy" class="pub-post-img" />
+                  } @else if (p.media_url && p.media_type === 'video') {
+                    <video
+                      [src]="p.media_url"
+                      controls
+                      playsinline
+                      preload="metadata"
+                      class="pub-post-video"
+                    ></video>
+                  }
+                  <div class="pub-post-body">
+                    <span class="pub-post-date">{{ p.published_at | date:'dd MMMM yyyy' }}</span>
+                    <h3>{{ p.title }}</h3>
+                    <p>{{ p.content }}</p>
+                  </div>
+                </article>
+              }
+            </div>
+            @if (posts.length > visiblePostsLimit) {
+              <div style="text-align: center; margin-top: 24px;">
+                <button type="button" class="btn primary-action" (click)="showMorePosts()">
+                  Voir plus de publications ({{ posts.length - visiblePostsLimit }} restante(s))
+                </button>
+              </div>
+            }
+          </div>
+        </section>
+      }
+
+      <!-- Section Contact & Formulaire Connecté -->
+      <section id="contact" class="pub-section alt-bg">
+        <div class="pub-container">
+          <div class="pub-section-header">
+            <span class="pub-section-tag">PRENDRE CONTACT</span>
+            <h2>Demande de Devis & Renseignements</h2>
+            <p class="pub-section-sub">Envoyez-nous un message : notre équipe vous répondra dans les plus brefs délais.</p>
+          </div>
+
+          <div class="pub-contact-layout">
+            <!-- Coordonnées directes -->
+            <div class="pub-contact-info-card">
+              <h3>Nos Coordonnées</h3>
+              <p>Vous pouvez nous contacter directement par email ou à notre adresse :</p>
+
+              <div class="pub-info-items">
+                @if (website?.email) {
+                  <div class="pub-info-item">
+                    <span class="icon">✉️</span>
+                    <div>
+                      <strong>Email officiel</strong>
+                      <a [href]="'mailto:' + website?.email">{{ website?.email }}</a>
+                    </div>
+                  </div>
+                }
+
+                @if (website?.address) {
+                  <div class="pub-info-item">
+                    <span class="icon">📍</span>
+                    <div>
+                      <strong>Adresse</strong>
+                      <span>{{ website?.address }}</span>
+                    </div>
+                  </div>
+                }
+              </div>
+            </div>
+
+            <!-- Formulaire de contact connecté -->
+            <div class="pub-form-card">
+              <h3>Formulaire de contact & devis</h3>
+
+              @if (submitted) {
+                <div class="pub-success-alert">
+                  <div class="alert-icon">✓</div>
+                  <h4>Demande transmise avec succès !</h4>
+                  <p>{{ submitSuccessMessage }}</p>
+                  <button class="btn small dark" (click)="submitted = false">Envoyer un autre message</button>
+                </div>
+              } @else {
+                <form (submit)="$event.preventDefault(); submitContact(cName, cEmail, cSubject, cMsg)">
+                  <div class="form-row">
+                    <label>
+                      <span>Votre nom complet *</span>
+                      <input #cName type="text" required placeholder="Ex: Jean Dupont" />
+                    </label>
+                    <label>
+                      <span>Votre email de contact *</span>
+                      <input #cEmail type="email" required placeholder="votre.email@example.com" />
+                    </label>
+                  </div>
+
+                  <div class="form-row">
+                    <label class="full-width">
+                      <span>Objet de la demande</span>
+                      <input #cSubject type="text" placeholder="Ex: Demande de devis pour prestation" />
+                    </label>
+                  </div>
+
+                  <label>
+                    <span>Votre message ou description du besoin *</span>
+                    <textarea #cMsg rows="4" required placeholder="Précisez votre demande, vos délais et vos besoins..."></textarea>
+                  </label>
+
+                  <button type="submit" class="btn primary-action submit-btn" [disabled]="submitting">
+                    {{ submitting ? 'Envoi en cours…' : 'Envoyer ma demande ↗' }}
+                  </button>
+                  <small class="form-footer-note">⚡ Votre message est immédiatement converti en ticket d'intervention suivi.</small>
+                </form>
+              }
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Footer -->
+    <footer class="pub-footer">
+      <div class="pub-container pub-footer-inner">
+        <div>
+          <strong>{{ website?.title }}</strong>
+          <p>{{ website?.address }}</p>
+        </div>
+        <div class="powered-by">
+          <span>Propulsé par <a href="https://www.koradesk.net" target="_blank" rel="noopener">KoraDesk</a> — Logiciel de ticketing et de gestion d'équipe</span>
+        </div>
+      </div>
+    </footer>
+  }
+</div>

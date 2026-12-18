@@ -1,0 +1,198 @@
+@if (!vm.user) {
+  <header class="site-nav">
+    <a class="brand" [href]="vm.isStandalone ? '/workspace' : '/'"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a
+    ><span class="demo-label">ESPACE DE GESTION</span>
+    @if (!vm.isStandalone) {
+      <a href="/">Site vitrine</a>
+    }
+  </header>
+  <main class="live-main auth-container">
+    @if (vm.error) {
+      <div class="live-alert" role="alert">
+        {{ vm.error }}
+        <button class="icon-button" aria-label="Fermer le message" (click)="vm.error = ''">×</button>
+      </div>
+    }
+    @if (vm.message) {
+      <p class="live-message" role="status">{{ vm.message }}</p>
+    }
+    @if (vm.busy) {
+      <p class="muted" role="status">Chargement…</p>
+    }
+    <kora-auth-page />
+    <nav class="legal-links">
+      <a href="./confidentialite.html">Confidentialité</a
+      ><a href="./conditions.html">Conditions & paiement</a
+      ><a href="./mentions-legales.html">Mentions légales</a><a href="./cookies.html">Cookies</a>
+    </nav>
+  </main>
+} @else {
+  <div class="app-shell live-shell">
+    <aside class="sidebar live-sidebar">
+      <div class="sidebar-brand">
+        <a class="brand" href="/workspace">
+          <img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" />
+        </a>
+      </div>
+
+      <div class="sidebar-org live-toolbar">
+        @if (vm.orgs.length) {
+          <label class="org-label"
+            >ORGANISATION<select
+              [disabled]="vm.busy"
+              [value]="vm.orgId"
+              (change)="vm.switchOrg($any($event.target).value)"
+            >
+              @for (o of vm.orgs; track o.id) {
+                <option [value]="o.id">{{ o.name }}</option>
+              }
+            </select></label
+          >
+        }
+      </div>
+
+      <span class="sidebar-section-title">ESPACE DE TRAVAIL</span>
+      <nav class="live-tabs sidebar-nav" aria-label="Sections de travail">
+        @for (tab of vm.tabs; track tab) {
+          <button
+            class="nav-item"
+            [attr.data-tab]="tab"
+            [class.current]="vm.view === tab"
+            (click)="vm.selectTab(tab)"
+          >
+            <span class="nav-tab-icon">{{ vm.tabIcon(tab) }}</span>
+            <span class="nav-tab-text">{{ tab }}</span>
+            @if (tab === 'Messagerie' && vm.unreadMessages && vm.view !== 'Messagerie') {
+              <span class="notification-badge">{{ vm.unreadMessages }}</span>
+            }
+          </button>
+        }
+        @if (vm.user.is_operator) {
+          <button
+            class="nav-item"
+            data-tab="Administration"
+            [class.current]="vm.view === 'Administration'"
+            (click)="vm.openAdmin()"
+          >
+            <span class="nav-tab-icon">⚙️</span>
+            <span class="nav-tab-text">Administration</span>
+          </button>
+        }
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="user-chip">
+          <span class="avatar">{{ vm.userInitials }}</span>
+          <div class="user-chip-info">
+            <strong [title]="vm.user.name">{{ vm.user.name }}</strong>
+            <small [title]="vm.roleLabel">{{ vm.roleLabel }}</small>
+          </div>
+        </div>
+        <button class="btn small sidebar-logout-btn" [disabled]="vm.busy" (click)="vm.logout()">
+          Se déconnecter
+        </button>
+      </div>
+    </aside>
+
+    <div class="app-main live-app-main">
+      <header class="app-top live-app-top">
+        <div class="app-top-left">
+          <h1 class="app-view-title">{{ vm.view }}</h1>
+          @if (vm.orgId) {
+            <span class="org-badge-pill" title="Organisation active">{{ vm.currentOrgName }}</span>
+          }
+          @if (vm.role === 'requester') {
+            <span class="portal-badge-pill">Portail Client</span>
+          }
+          @if (vm.busy) {
+            <span class="live-busy-indicator"><span class="kora-spinner kora-spinner-sm"></span> Actualisation…</span>
+          }
+        </div>
+        <div class="app-top-right">
+          @if (vm.subscription?.accessAllowed) {
+            <kora-notifications
+              [org]="vm.orgId"
+              [request]="vm.teamRequest"
+              (navigate)="vm.openNotice($event)"
+              (unreadMessages)="vm.unreadMessages = $event"
+            />
+          }
+          <button class="btn small" [disabled]="vm.busy" (click)="vm.refresh()">Actualiser</button>
+        </div>
+      </header>
+
+      <div class="workspace-scrollable">
+        <main class="live-main workspace-body">
+          @if (vm.error) {
+            <div class="live-alert" role="alert">
+              {{ vm.error }}
+              <button class="icon-button" aria-label="Fermer le message" (click)="vm.error = ''">×</button>
+            </div>
+          }
+          @if (vm.message) {
+            <p class="live-message" role="status">{{ vm.message }}</p>
+          }
+
+          @if (!vm.orgId && !vm.user.is_operator) {
+            <div class="empty-state">
+              <h2>Aucune organisation accessible</h2>
+              <p>Contactez votre administrateur pour obtenir un accès.</p>
+            </div>
+          }
+
+          @if (
+            vm.subscription &&
+            !vm.subscription.accessAllowed &&
+            vm.view !== 'Abonnement' &&
+            vm.view !== 'Administration'
+          ) {
+            <section class="empty-state">
+              <h2>Accès suspendu ou expiré</h2>
+              <p>
+                Les données ne sont pas supprimées. Le serveur bloque les opérations sur les tickets et
+                les projets.
+              </p>
+              @if (vm.role === 'admin') {
+                <button class="btn dark" (click)="vm.view = 'Abonnement'">Consulter l’abonnement</button>
+              }
+            </section>
+          } @else {
+            @if (vm.orgId) {
+              @if (vm.view === 'Tableau de bord' && vm.canManage) {
+                <kora-dashboard-page />
+              }
+              <kora-tickets-page />
+              <kora-projects-page />
+              <kora-categories-page />
+              <kora-team-panel
+                [hidden]="vm.view !== 'Journal' && vm.view !== 'Messagerie'"
+                [org]="vm.orgId"
+                [userId]="vm.user.id"
+                [canManage]="vm.canManage"
+                [members]="vm.members"
+                [projects]="vm.projects"
+                [view]="vm.view"
+                [request]="vm.teamRequest"
+                [openChat]="vm.notificationTarget"
+              />
+              <kora-members-page />
+              @if (vm.view === 'Site Vitrine' && vm.canManage) {
+                <kora-website-page />
+              }
+              @if (vm.role === 'admin') {
+                <kora-billing-page />
+              }
+            }
+            <kora-operator-page />
+          }
+
+          <nav class="legal-links">
+            <a href="./confidentialite.html">Confidentialité</a
+            ><a href="./conditions.html">Conditions & paiement</a
+            ><a href="./mentions-legales.html">Mentions légales</a><a href="./cookies.html">Cookies</a>
+          </nav>
+        </main>
+      </div>
+    </div>
+  </div>
+}

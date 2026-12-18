@@ -1,0 +1,459 @@
+<div class="website-management">
+  <div class="website-header-card">
+    <div class="website-header-top">
+      <div>
+        <div class="website-badge-row">
+          @if (vm.website?.is_published) {
+            <span class="status-badge green">● Site en ligne & accessible</span>
+          } @else {
+            <span class="status-badge gray">○ Site hors ligne</span>
+          }
+          <span class="pill-badge">🎁 Inclus avec votre abonnement</span>
+        </div>
+        <h2>Site Web Vitrine Connecté</h2>
+        <p class="subtitle">
+          Votre vitrine publique officielle pour présenter vos services et recevoir des demandes de devis automatiquement transformées en tickets.
+        </p>
+      </div>
+      <div class="website-header-actions">
+        <button class="btn small" (click)="togglePublish()" [disabled]="vm.websiteBusy">
+          {{ vm.website?.is_published ? 'Mettre hors ligne' : 'Mettre en ligne' }}
+        </button>
+        <button class="btn small outline" (click)="copyLink()">
+          {{ copied ? 'Lien copié ✓' : 'Copier l’adresse 📋' }}
+        </button>
+        <button class="btn small dark" (click)="openPreview()">
+          Voir mon site en direct <span>↗</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="website-url-bar">
+      <span class="url-label">Adresse de votre site :</span>
+      <a [href]="publicUrl" target="_blank" class="url-link">{{ publicUrl }}</a>
+    </div>
+
+    <div class="website-callout-info">
+      <span class="callout-icon">⚡</span>
+      <div class="callout-text">
+        <strong>Intégration directe avec vos tickets :</strong>
+        Chaque prospect qui remplit le formulaire de contact ou demande un devis sur ce site génère automatiquement un nouveau ticket dans votre KoraDesk, prêt à être traité par votre équipe.
+      </div>
+    </div>
+  </div>
+
+  @if (vm.websiteMessage) {
+    <div class="live-message">{{ vm.websiteMessage }}</div>
+  }
+  @if (vm.websiteError) {
+    <div class="live-alert">{{ vm.websiteError }}</div>
+  }
+
+  <div class="website-tabs-nav">
+    <button
+      class="subtab-btn"
+      [class.active]="activeTab === 'general'"
+      (click)="activeTab = 'general'"
+    >
+      🎨 Identité & Couleurs
+    </button>
+    <button
+      class="subtab-btn"
+      [class.active]="activeTab === 'contact'"
+      (click)="activeTab = 'contact'"
+    >
+      ✉️ Coordonnées & Contact
+    </button>
+    <button
+      class="subtab-btn"
+      [class.active]="activeTab === 'services'"
+      (click)="activeTab = 'services'"
+    >
+      🛠️ Prestations ({{ vm.website?.services?.length || 0 }})
+    </button>
+    <button
+      class="subtab-btn"
+      [class.active]="activeTab === 'posts'"
+      (click)="activeTab = 'posts'"
+    >
+      📰 Actualités & Publications ({{ vm.websitePostsTotal }})
+    </button>
+  </div>
+
+  <div class="website-tab-content">
+    <!-- Onglet 1: Identité & Couleurs -->
+    @if (activeTab === 'general') {
+      <div class="card website-form-card">
+        <h3>Identité de l'entreprise & Design</h3>
+        <p class="section-desc">Personnalisez le nom, le logo, le slogan et les couleurs officielles de votre vitrine.</p>
+
+        <div class="form-grid">
+          <label>
+            <span>Nom de l'entreprise ou marque</span>
+            <input #titleInput type="text" [value]="vm.website?.title || ''" placeholder="Ex: Kora Services SARL" />
+          </label>
+
+          <label>
+            <span>Slogan d'accroche (Tagline)</span>
+            <input #taglineInput type="text" [value]="vm.website?.tagline || ''" placeholder="Ex: Excellence opérationnelle & maintenance" />
+          </label>
+
+          <label>
+            <span>Adresse web courte (Slug)</span>
+            <input #slugInput type="text" [value]="vm.website?.slug || ''" placeholder="Ex: kora-services" />
+            <small class="field-hint">Caractères minuscules et tirets uniquement.</small>
+          </label>
+
+          <!-- Upload direct du logo -->
+          <div class="media-upload-field">
+            <span class="upload-field-title">Logo de l'entreprise (optionnel)</span>
+            <div class="logo-upload-box">
+              @if (vm.website?.logo_url) {
+                <img [src]="vm.website?.logo_url" alt="Logo actuel" class="logo-preview-thumb" />
+              } @else {
+                <span class="logo-placeholder-badge">
+                  {{ (vm.website?.title || 'KD').slice(0, 2).toUpperCase() }}
+                </span>
+              }
+              <div class="logo-upload-controls">
+                <label class="btn small outline upload-trigger-btn">
+                  <span>{{ uploadingLogo ? 'Import en cours…' : '📤 Importer une image' }}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                    [disabled]="vm.websiteBusy || uploadingLogo"
+                    (change)="onLogoSelected($event)"
+                    hidden
+                  />
+                </label>
+                @if (vm.website?.logo_url) {
+                  <button
+                    type="button"
+                    class="admin-btn-action danger"
+                    [disabled]="vm.websiteBusy || uploadingLogo"
+                    (click)="removeLogo()"
+                  >
+                    🗑️ Retirer
+                  </button>
+                }
+                <small class="field-hint">PNG, JPG, WebP, SVG · max 10 Mo</small>
+              </div>
+            </div>
+          </div>
+
+          <div class="color-pickers-row">
+            <label class="color-picker-box">
+              <span>Couleur primaire (Boutons, titres)</span>
+              <div class="color-input-wrap">
+                <input
+                  type="color"
+                  [value]="currentPrimary"
+                  (input)="onPrimaryChange($any($event.target).value)"
+                />
+                <input
+                  type="text"
+                  class="color-hex-input"
+                  [value]="currentPrimary"
+                  (input)="onPrimaryChange($any($event.target).value)"
+                  maxlength="7"
+                  placeholder="#0ea5e9"
+                />
+              </div>
+            </label>
+
+            <label class="color-picker-box">
+              <span>Couleur secondaire (Accents, liens)</span>
+              <div class="color-input-wrap">
+                <input
+                  type="color"
+                  [value]="currentSecondary"
+                  (input)="onSecondaryChange($any($event.target).value)"
+                />
+                <input
+                  type="text"
+                  class="color-hex-input"
+                  [value]="currentSecondary"
+                  (input)="onSecondaryChange($any($event.target).value)"
+                  maxlength="7"
+                  placeholder="#0284c7"
+                />
+              </div>
+            </label>
+          </div>
+
+          <label class="full-width">
+            <span>Texte de présentation (« Qui sommes-nous ? »)</span>
+            <textarea #aboutInput rows="5" placeholder="Décrivez l'histoire, la vision et les valeurs de votre entreprise...">{{ vm.website?.about_text || '' }}</textarea>
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button
+            type="button"
+            class="btn dark"
+            [disabled]="vm.websiteBusy || uploadingLogo"
+            (click)="saveGeneral(titleInput.value, taglineInput.value, aboutInput.value, slugInput.value)"
+          >
+            {{ vm.websiteBusy ? 'Enregistrement…' : 'Enregistrer les modifications' }}
+          </button>
+        </div>
+      </div>
+    }
+
+    <!-- Onglet 2: Coordonnées & Contact -->
+    @if (activeTab === 'contact') {
+      <div class="card website-form-card">
+        <h3>Coordonnées de l'entreprise</h3>
+        <p class="section-desc">Ces coordonnées s'afficheront sur votre site vitrine pour permettre à vos prospects et clients de vous contacter par email.</p>
+
+        <div class="form-grid">
+          <label>
+            <span>Email officiel de contact *</span>
+            <input #emailInput type="email" [value]="vm.website?.email || ''" placeholder="contact@votre-entreprise.ci" />
+            <small class="field-hint">Adresse principale pour les échanges et les demandes.</small>
+          </label>
+
+          <label>
+            <span>Adresse physique ou ville</span>
+            <input #addressInput type="text" [value]="vm.website?.address || ''" placeholder="Abidjan, Côte d’Ivoire" />
+          </label>
+        </div>
+
+        <div class="form-actions">
+          <button
+            type="button"
+            class="btn dark"
+            [disabled]="vm.websiteBusy"
+            (click)="saveContact(emailInput.value, addressInput.value)"
+          >
+            {{ vm.websiteBusy ? 'Enregistrement…' : 'Enregistrer les coordonnées' }}
+          </button>
+        </div>
+      </div>
+    }
+
+    <!-- Onglet 3: Prestations & Services -->
+    @if (activeTab === 'services') {
+      <div class="card website-form-card">
+        <h3>Nos Prestations & Services</h3>
+        <p class="section-desc">Mettez en avant vos expertises auprès de vos clients et partenaires.</p>
+
+        <div class="table-wrap" style="margin-top: 14px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Prestation</th>
+                <th>Description</th>
+                <th style="text-align: right;">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (s of vm.website?.services || []; track $index) {
+                <tr>
+                  <td><strong>{{ s.title }}</strong></td>
+                  <td>{{ s.description || '—' }}</td>
+                  <td style="text-align: right;">
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      (click)="removeService($index)"
+                      [disabled]="vm.websiteBusy"
+                    >
+                      🗑️ Supprimer
+                    </button>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="3" class="muted" style="text-align: center; padding: 18px;">
+                    Aucune prestation configurée pour l'instant.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <hr class="separator" />
+
+        <h4>Ajouter une nouvelle prestation</h4>
+        <div class="add-service-form">
+          <label>
+            <span>Intitulé de la prestation</span>
+            <input #newServiceTitle type="text" placeholder="Ex: Audit & Maintenance Préventive" />
+          </label>
+          <label>
+            <span>Description courte</span>
+            <textarea #newServiceDesc rows="2" placeholder="Détaillez en 1 ou 2 phrases ce que vous proposez..."></textarea>
+          </label>
+          <button
+            type="button"
+            class="btn dark small"
+            [disabled]="vm.websiteBusy"
+            (click)="addService(newServiceTitle, newServiceDesc)"
+          >
+            + Ajouter cette prestation
+          </button>
+        </div>
+      </div>
+    }
+
+    <!-- Onglet 4: Actualités & Posts -->
+    @if (activeTab === 'posts') {
+      <div class="card website-form-card">
+        <h3>Actualités & Publications</h3>
+        <p class="section-desc">Partagez vos réalisations, photos et vidéos directement depuis votre appareil.</p>
+
+        <div class="new-post-form">
+          <h4>Publier une actualité</h4>
+          <div class="form-grid">
+            <label class="full-width">
+              <span>Titre de l'article</span>
+              <input #postTitleInput type="text" placeholder="Ex: Livraison réussie de notre dernier chantier" />
+            </label>
+            <label class="full-width">
+              <span>Contenu de l'article</span>
+              <textarea #postContentInput rows="4" placeholder="Expliquez votre actualité..."></textarea>
+            </label>
+            <div class="full-width media-upload-field">
+              <span class="upload-field-title">Photo ou vidéo (optionnel · max 10 Mo)</span>
+              <div class="post-media-dropzone">
+                <label class="btn small outline upload-trigger-btn">
+                  <span>📎 Choisir une image ou une vidéo</span>
+                  <input
+                    #postFileInput
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime,video/ogg"
+                    [disabled]="vm.websiteBusy || uploadingPostMedia"
+                    (change)="onPostFileSelected($event)"
+                    hidden
+                  />
+                </label>
+                <span class="field-hint">Images (PNG, JPG, WebP, GIF) ou Vidéos (MP4, WebM, MOV)</span>
+              </div>
+
+              @if (selectedPostFile) {
+                <div class="selected-media-preview">
+                  @if (selectedPostMediaType === 'image' && selectedPostPreviewUrl) {
+                    <img [src]="selectedPostPreviewUrl" alt="Aperçu" class="upload-preview-img" />
+                  } @else if (selectedPostMediaType === 'video' && selectedPostPreviewUrl) {
+                    <video [src]="selectedPostPreviewUrl" controls muted class="upload-preview-video"></video>
+                  }
+                  <div class="selected-media-meta">
+                    <strong>{{ selectedPostFile.name }}</strong>
+                    <small class="muted">
+                      {{ selectedPostMediaType === 'video' ? '🎬 Vidéo' : '🖼️ Image' }} · {{ formatFileSize(selectedPostFile.size) }}
+                    </small>
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      (click)="clearSelectedPostFile(postFileInput)"
+                    >
+                      ✕ Retirer le média
+                    </button>
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+          <div class="form-actions" style="margin-top: 14px;">
+            <button
+              type="button"
+              class="btn dark small"
+              [disabled]="vm.websiteBusy || uploadingPostMedia"
+              (click)="addPost(postTitleInput, postContentInput, postFileInput)"
+            >
+              {{ uploadingPostMedia ? 'Envoi du média…' : vm.websiteBusy ? 'Publication…' : 'Publier sur le site' }}
+            </button>
+          </div>
+        </div>
+
+        <hr class="separator" />
+
+        <h4>Articles publiés ({{ vm.websitePostsTotal }})</h4>
+        <div class="table-wrap" style="margin-top: 12px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Média</th>
+                <th>Publication</th>
+                <th>Type</th>
+                <th>Date</th>
+                <th style="text-align: right;">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (p of vm.websitePosts; track p.id) {
+                <tr>
+                  <td style="width: 90px;">
+                    @if (p.media_url && p.media_type === 'image') {
+                      <img [src]="p.media_url" alt="" loading="lazy" class="table-media-thumb" />
+                    } @else if (p.media_url && p.media_type === 'video') {
+                      <span class="media-type-badge video">🎬 Vidéo</span>
+                    } @else {
+                      <span class="muted">—</span>
+                    }
+                  </td>
+                  <td>
+                    <strong>{{ p.title }}</strong>
+                    <div class="muted table-excerpt">{{ p.content }}</div>
+                  </td>
+                  <td>
+                    @if (p.media_url && p.media_type === 'video') {
+                      <span class="tag">Vidéo</span>
+                    } @else if (p.media_url && p.media_type === 'image') {
+                      <span class="tag">Image</span>
+                    } @else {
+                      <span class="muted">Texte</span>
+                    }
+                  </td>
+                  <td style="white-space: nowrap;">{{ p.published_at | date:'dd/MM/yyyy HH:mm' }}</td>
+                  <td style="text-align: right;">
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      (click)="deletePost(p.id)"
+                      [disabled]="vm.websiteBusy"
+                    >
+                      🗑️ Supprimer
+                    </button>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="5" class="muted" style="text-align: center; padding: 18px;">
+                    Aucun article publié pour le moment.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (vm.websitePostsTotal > vm.websitePostsPageSize) {
+          <div class="pagination-bar">
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="vm.websiteBusy || vm.websitePostsPage <= 1"
+              (click)="goPostsPage(vm.websitePostsPage - 1)"
+            >
+              ← Précédent
+            </button>
+            <span class="pagination-info">
+              Page {{ vm.websitePostsPage }} / {{ vm.websitePostsPageCount }} · {{ vm.websitePostsTotal }} publication(s)
+            </span>
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="vm.websiteBusy || vm.websitePostsPage >= vm.websitePostsPageCount"
+              (click)="goPostsPage(vm.websitePostsPage + 1)"
+            >
+              Suivant →
+            </button>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</div>

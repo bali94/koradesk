@@ -1,0 +1,473 @@
+@if (view === 'Journal' || view === 'Messagerie') {
+  @if (error) {
+    <div class="live-alert" role="alert">{{ error }}</div>
+  }
+  @if (notice) {
+    <p class="live-message" role="status">{{ notice }}</p>
+  }
+  @if (view === 'Journal') {
+    <div class="workspace-heading">
+      <div>
+        <h2>Pointage & Feuilles d’heures</h2>
+        <p>
+          {{
+            canManage
+              ? 'Suivi du temps, présences et comptes rendus d’activité de vos collaborateurs.'
+              : 'Pointez vos heures de travail, vos projets et vos activités journalières.'
+          }}
+        </p>
+      </div>
+      <div class="header-action-buttons">
+        <button
+          class="btn secondary"
+          [disabled]="busy"
+          (click)="exportTimesheetCsv()"
+          title="Télécharger la feuille d'heures au format Excel/CSV"
+        >
+          📥 Exporter feuille d’heures
+        </button>
+        <button class="btn small" [disabled]="busy" (click)="refreshCurrentViews()">Actualiser</button>
+      </div>
+    </div>
+
+    <!-- Interface Moderne de Pointage (inspirée de la maquette) -->
+    <div class="timesheet-mockup-wrapper">
+      <!-- 1. Bandeau horizontal des semaines et jours -->
+      <div class="timesheet-strip-scroll">
+        @for (week of weeksStrip; track week.label) {
+          <div class="strip-week-block">
+            <span class="strip-week-label">{{ week.label }}</span>
+            <div class="strip-days-row">
+              @for (day of week.days; track day.date) {
+                <div
+                  class="strip-day-col"
+                  [class.is-selected]="day.isSelected"
+                  (click)="selectDay(day.date)"
+                  [title]="day.date"
+                >
+                  <span class="strip-day-num">{{ day.dayNumber }}</span>
+                  <div
+                    class="strip-day-pill"
+                    [class.has-hours]="day.hasHours"
+                    [class.is-active]="day.isSelected"
+                  >
+                    {{ day.durationFormatted || '' }}
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </div>
+
+      <!-- 2. Centre : Horaires Arrivée / Départ et Total du jour -->
+      <div class="timesheet-center-summary">
+        <div class="timesheet-arrival-departure-card">
+          <div class="time-field">
+            <span class="time-field-label">🟢 Arrivée</span>
+            <input
+              type="time"
+              class="time-pill-input"
+              [disabled]="busy"
+              [value]="draftStartTime"
+              (input)="draftStartTime = $any($event.target).value; onTimeRangeChange()"
+              title="Modifier l’heure d’arrivée"
+            />
+          </div>
+
+          <div class="time-timeline-bar">
+            <span class="timeline-dot start"></span>
+            <span class="timeline-track"></span>
+            <span class="timeline-mid-label">12:30</span>
+            <span class="timeline-track"></span>
+            <span class="timeline-dot end"></span>
+          </div>
+
+          <div class="time-field">
+            <span class="time-field-label">🔴 Départ</span>
+            <input
+              type="time"
+              class="time-pill-input"
+              [disabled]="busy"
+              [value]="draftEndTime"
+              (input)="draftEndTime = $any($event.target).value; onTimeRangeChange()"
+              title="Modifier l’heure de départ"
+            />
+          </div>
+        </div>
+
+        <div class="timesheet-big-hours" title="Total d'heures enregistrées sur la journée">
+          {{ dayTotalFormatted }}
+        </div>
+      </div>
+
+      <!-- 3. Ligne horizontale de saisie rapide (Projet, Catégorie, Début/Fin, Durée, Chrono, Description, OK) -->
+      <form class="timesheet-quick-bar" (submit)="submitQuickEntry($event)">
+        @if (editingReviewId) {
+          <div class="quick-edit-badge">
+            <span>✏️ Modification de votre ligne de pointage en cours</span>
+            <button type="button" (click)="cancelEdit()">Annuler</button>
+          </div>
+        }
+
+        <div class="quick-selects">
+          <select
+            [disabled]="busy"
+            [value]="draftProject"
+            (change)="draftProject = $any($event.target).value"
+          >
+            <option value="">-- Aucun projet (Général) --</option>
+            @for (p of projects; track p.id) {
+              <option [value]="p.id">{{ p.title }}</option>
+            }
+          </select>
+
+          <select
+            [disabled]="busy"
+            [value]="draftCategory"
+            (change)="draftCategory = $any($event.target).value"
+          >
+            @for (cat of categories; track cat) {
+              <option [value]="cat">{{ cat }}</option>
+            }
+          </select>
+        </div>
+
+        <div class="quick-times-group">
+          <label class="quick-time-label" title="Heure d'arrivée ou début de la tâche">
+            <span>🟢 Début</span>
+            <input
+              type="time"
+              [disabled]="busy"
+              [value]="draftStartTime"
+              (input)="draftStartTime = $any($event.target).value; onTimeRangeChange()"
+            />
+          </label>
+          <label class="quick-time-label" title="Heure de départ ou fin de la tâche">
+            <span>🔴 Fin</span>
+            <input
+              type="time"
+              [disabled]="busy"
+              [value]="draftEndTime"
+              (input)="draftEndTime = $any($event.target).value; onTimeRangeChange()"
+            />
+          </label>
+        </div>
+
+        <div class="quick-duration-box" title="Format: HH:MM ou minutes (ex: 2:30 ou 90)">
+          <input
+            [disabled]="busy"
+            [value]="draftDurationInput"
+            (input)="onDurationInputChange($any($event.target).value)"
+            placeholder="0:00"
+          />
+          <small>hh:mm</small>
+        </div>
+
+        <!-- Chronomètre live intégré -->
+        @if (!clockRunning) {
+          <button
+            type="button"
+            class="quick-timer-toggle"
+            [disabled]="busy"
+            (click)="startClock()"
+            title="Démarrer le chronomètre"
+          >
+            <span>⏱️</span>
+            <small>Chrono</small>
+          </button>
+        } @else {
+          <button
+            type="button"
+            class="quick-timer-toggle running"
+            [disabled]="busy"
+            (click)="stopClock()"
+            title="Arrêter et enregistrer le chronomètre"
+          >
+            <span>⏹️</span>
+            <small>{{ clockTimerFormatted }}</small>
+          </button>
+        }
+
+        <div class="quick-desc-wrap">
+          <input
+            type="text"
+            [disabled]="busy"
+            [value]="draftContent"
+            (input)="draftContent = $any($event.target).value"
+            placeholder="Description de l'activité – optionnel"
+          />
+        </div>
+
+        <button type="submit" class="quick-ok-btn" [disabled]="busy" [title]="editingReviewId ? 'Mettre à jour' : 'Enregistrer'">
+          {{ editingReviewId ? 'MAJ' : 'OK' }}
+        </button>
+      </form>
+
+      <!-- 4. Tableau des pointages de la journée sélectionnée -->
+      <div class="timesheet-day-entries">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Collaborateur</th>
+                <th>Projet / Catégorie</th>
+                <th>Horaires</th>
+                <th>Durée</th>
+                <th>Activité</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of dayReviews; track r.id) {
+                <tr>
+                  <td><strong>{{ r.author }}</strong></td>
+                  <td>
+                    <strong>{{ r.project }}</strong>
+                    <div class="muted" style="font-size: 12px;">{{ extractCategory(r.content) }}</div>
+                  </td>
+                  <td style="white-space: nowrap;">
+                    @if (r.started_at || r.ended_at) {
+                      <span class="time-pill">🟢 {{ formatTime(r.started_at) }} → 🔴 {{ formatTime(r.ended_at) }}</span>
+                    } @else {
+                      <span class="muted">—</span>
+                    }
+                  </td>
+                  <td style="white-space: nowrap;">
+                    <strong>{{ formatDuration(r.duration_minutes || 0) }}</strong>
+                  </td>
+                  <td class="table-excerpt">{{ extractDescription(r.content) }}</td>
+                  <td style="text-align: right; white-space: nowrap;">
+                    @if (r.user_id === userId || canManage) {
+                      <button
+                        type="button"
+                        class="admin-btn-action"
+                        title="Modifier ce pointage"
+                        (click)="editReview(r)"
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        type="button"
+                        class="admin-btn-action danger"
+                        title="Supprimer ce pointage"
+                        (click)="deleteReview(r)"
+                      >
+                        🗑️
+                      </button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="6" class="muted" style="text-align: center; padding: 20px 0;">
+                    Aucun temps enregistré pour le {{ draftDate }}. Utilisez la barre ci-dessus pour pointer.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (dayTotal > pageSize) {
+          <div class="pagination-bar">
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="busy || dayPage <= 1"
+              (click)="goDayPage(dayPage - 1)"
+            >
+              ← Précédent
+            </button>
+            <span class="pagination-info">
+              Page {{ dayPage }} / {{ dayPageCount }} · {{ dayTotal }} pointage(s)
+            </span>
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="busy || dayPage >= dayPageCount"
+              (click)="goDayPage(dayPage + 1)"
+            >
+              Suivant →
+            </button>
+          </div>
+        }
+      </div>
+    </div>
+
+    <!-- Section Historique & Audit pour les Patrons / Responsables (chargée à la demande) -->
+    <details class="panel" style="margin-top: 24px;" (toggle)="onHistoryToggle($event)">
+      <summary style="cursor: pointer; font-weight: 700; font-size: 15px; padding: 6px 0;">
+        🔍 Voir l’historique global & filtres patron (Jour / Mois / Année)
+      </summary>
+
+      <div style="margin-top: 18px;">
+        <div class="review-filters">
+          <label>
+            Période
+            <select
+              [disabled]="busy"
+              [value]="period"
+              (change)="changePeriod($any($event.target).value)"
+            >
+              <option value="day">Jour</option>
+              <option value="month">Mois</option>
+              <option value="year">Année</option>
+            </select>
+          </label>
+
+          <label>
+            {{ period === 'year' ? 'Année' : period === 'month' ? 'Mois' : 'Date' }}
+            <input
+              [disabled]="busy"
+              [type]="period === 'day' ? 'date' : period === 'month' ? 'month' : 'number'"
+              [value]="periodDate"
+              (change)="periodDate = $any($event.target).value; page = 1; loadReviews()"
+            />
+          </label>
+
+          <label>
+            Projet
+            <select
+              [disabled]="busy"
+              [value]="projectFilter"
+              (change)="projectFilter = $any($event.target).value; page = 1; loadReviews()"
+            >
+              <option value="">Tous les projets</option>
+              <option value="none">Sans projet (Général)</option>
+              @for (p of projects; track p.id) {
+                <option [value]="p.id">{{ p.title }}</option>
+              }
+            </select>
+          </label>
+
+          @if (canManage) {
+            <label>
+              Collaborateur
+              <select
+                [disabled]="busy"
+                [value]="personFilter"
+                (change)="personFilter = $any($event.target).value; page = 1; loadReviews()"
+              >
+                <option value="">Toute l’équipe</option>
+                @for (m of colleagues; track m.id) {
+                  <option [value]="m.id">{{ m.name }}</option>
+                }
+              </select>
+            </label>
+          }
+        </div>
+
+        <div class="timesheet-summary-card">
+          <div class="timesheet-stat">
+            <span class="stat-label">Total Heures Travaillées</span>
+            <strong class="stat-value highlight">
+              {{ formatDuration(summary.total_duration_minutes) }}
+            </strong>
+          </div>
+          <div class="timesheet-stat">
+            <span class="stat-label">Comptes Rendus</span>
+            <strong class="stat-value">{{ summary.total }}</strong>
+          </div>
+          <div class="timesheet-stat">
+            <span class="stat-label">Collaborateurs</span>
+            <strong class="stat-value">{{ summary.contributors }}</strong>
+          </div>
+          <div class="timesheet-stat">
+            <span class="stat-label">Jours Travaillés</span>
+            <strong class="stat-value">{{ summary.days }}</strong>
+          </div>
+        </div>
+
+        <div class="table-wrap" style="margin-top: 14px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Collaborateur</th>
+                <th>Projet</th>
+                <th>Arrivée</th>
+                <th>Départ</th>
+                <th>Durée</th>
+                <th>Activité</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (r of reviews; track r.id) {
+                <tr>
+                  <td style="white-space: nowrap;">{{ r.review_date }}</td>
+                  <td><strong>{{ r.author }}</strong></td>
+                  <td><span class="tag">{{ r.project }}</span></td>
+                  <td style="white-space: nowrap;">🟢 {{ formatTime(r.started_at) }}</td>
+                  <td style="white-space: nowrap;">🔴 {{ formatTime(r.ended_at) }}</td>
+                  <td style="white-space: nowrap;"><strong>{{ formatDuration(r.duration_minutes) }}</strong></td>
+                  <td class="table-excerpt">{{ extractDescription(r.content) }}</td>
+                  <td style="text-align: right; white-space: nowrap;">
+                    @if (r.user_id === userId || canManage) {
+                      <button
+                        type="button"
+                        class="admin-btn-action"
+                        title="Modifier"
+                        (click)="editReview(r)"
+                      >
+                        ✏️
+                      </button>
+                      <button
+                        type="button"
+                        class="admin-btn-action danger"
+                        title="Supprimer"
+                        (click)="deleteReview(r)"
+                      >
+                        🗑️
+                      </button>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="8" class="muted" style="text-align: center; padding: 20px 0;">
+                    {{ busy ? 'Chargement de l’historique…' : 'Aucune donnée pour cette sélection.' }}
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (summary.total > pageSize) {
+          <div class="pagination-bar">
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="busy || page <= 1"
+              (click)="goHistoryPage(page - 1)"
+            >
+              ← Précédent
+            </button>
+            <span class="pagination-info">
+              Page {{ page }} / {{ pageCount }} · {{ summary.total }} entrée(s)
+            </span>
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="busy || page >= pageCount"
+              (click)="goHistoryPage(page + 1)"
+            >
+              Suivant →
+            </button>
+          </div>
+        }
+      </div>
+    </details>
+  }
+}
+<kora-chat
+  [demo]="demo"
+  [org]="org"
+  [userId]="userId"
+  [members]="members"
+  [visible]="view === 'Messagerie'"
+  [request]="request"
+  [openChat]="openChat"
+/>

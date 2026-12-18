@@ -1,0 +1,185 @@
+<section class="dashboard-page">
+  <!-- En-tête exécutif & Actions -->
+  <div class="dashboard-header">
+    <div class="dashboard-org-info">
+      <h2>Synthèse Exécutive • {{ vm.currentOrgName }}</h2>
+      <p class="muted">Indicateurs clés de performance (KPI) et charge d'équipe en temps réel</p>
+    </div>
+    <div class="dashboard-actions">
+      <button class="btn secondary" (click)="vm.exportTicketsCsv()">
+        📥 Exporter Excel (CSV)
+      </button>
+      <button class="btn primary" (click)="vm.printReport()">
+        🖨️ Imprimer / PDF
+      </button>
+    </div>
+  </div>
+
+  <!-- KPI Cards Grid -->
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-icon">🎫</div>
+      <div class="kpi-content">
+        <span class="kpi-label">Total Tickets</span>
+        <strong class="kpi-value">{{ totalTickets }}</strong>
+        <span class="kpi-sub muted">{{ openTickets }} actifs</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-icon">⚡</div>
+      <div class="kpi-content">
+        <span class="kpi-label">Tickets En cours</span>
+        <strong class="kpi-value warning-text">{{ openTickets }}</strong>
+        <span class="kpi-sub muted">{{ unassignedCount }} non attribués</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-icon">🎯</div>
+      <div class="kpi-content">
+        <span class="kpi-label">Taux de Résolution</span>
+        <strong class="kpi-value success-text">{{ resolutionRate }}%</strong>
+        <span class="kpi-sub muted">{{ resolvedTickets }} tickets résolus</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-icon">🚨</div>
+      <div class="kpi-content">
+        <span class="kpi-label">Urgences Critiques</span>
+        <strong class="kpi-value" [class.danger-text]="criticalTickets > 0">{{ criticalTickets }}</strong>
+        <span class="kpi-sub muted">Priorité critique active</span>
+      </div>
+    </div>
+
+    <div class="kpi-card">
+      <div class="kpi-icon">⏱️</div>
+      <div class="kpi-content">
+        <span class="kpi-label">Temps Investi</span>
+        <strong class="kpi-value accent-text">{{ totalHoursSpent }}</strong>
+        <span class="kpi-sub muted">Suivi du temps cumulé</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Graphiques de répartition -->
+  <div class="dashboard-charts-grid">
+    <!-- Répartition par priorité -->
+    <div class="dashboard-panel">
+      <div class="panel-header">
+        <h3>Répartition par Priorité</h3>
+      </div>
+      <div class="breakdown-list">
+        @for (p of priorities; track p.value) {
+          <div class="breakdown-item" (click)="filterByPriority(p.value)" title="Filtrer par cette priorité">
+            <div class="breakdown-meta">
+              <span class="priority-tag" [attr.data-p]="p.value">{{ p.label }}</span>
+              <strong class="breakdown-numbers">{{ p.count }} ({{ p.percent }}%)</strong>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" [attr.data-p]="p.value" [style.width.%]="p.percent"></div>
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+
+    <!-- Répartition par statut -->
+    <div class="dashboard-panel">
+      <div class="panel-header">
+        <h3>Cycle de Vie des Tickets</h3>
+      </div>
+      <div class="breakdown-list">
+        @for (s of statuses; track s.value) {
+          <div class="breakdown-item">
+            <div class="breakdown-meta">
+              <span class="status-badge" [attr.data-s]="s.value">{{ s.label }}</span>
+              <strong class="breakdown-numbers">{{ s.count }} ({{ s.percent }}%)</strong>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill status-fill" [attr.data-s]="s.value" [style.width.%]="s.percent"></div>
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  </div>
+
+  <!-- Charge de travail par collaborateur -->
+  <div class="dashboard-panel full-width">
+    <div class="panel-header">
+      <h3>Charge de Travail de l'Équipe & Temps Passé</h3>
+      <span class="badge">{{ vm.members.length }} collaborateurs</span>
+    </div>
+    @if (workload.length) {
+      <div class="table-container">
+        <table class="live-table workload-table">
+          <thead>
+            <tr>
+              <th>Collaborateur</th>
+              <th>Rôle</th>
+              <th>Tickets Actifs</th>
+              <th>Tickets Résolus</th>
+              <th>Total Assigné</th>
+              <th>Temps Passé</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (w of workload; track w.member.id) {
+              <tr>
+                <td>
+                  <strong>{{ w.member.name }}</strong>
+                </td>
+                <td>
+                  <span class="role-badge">{{ w.member.role }}</span>
+                </td>
+                <td>
+                  <span class="count-badge" [class.highlight]="w.active > 0">{{ w.active }}</span>
+                </td>
+                <td>{{ w.resolved }}</td>
+                <td><strong>{{ w.total }}</strong></td>
+                <td>
+                  <span class="time-badge">⏱️ {{ w.timeFormatted }}</span>
+                </td>
+                <td>
+                  <button class="btn small" (click)="filterByAssignee(w.member.id)">
+                    Voir tickets
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="muted">Aucun membre d'équipe enregistré.</p>
+    }
+  </div>
+
+  <!-- Avancement des Projets & Jalons -->
+  @if (projectStats.length) {
+    <div class="dashboard-panel full-width">
+      <div class="panel-header">
+        <h3>Avancement des Projets</h3>
+      </div>
+      <div class="projects-kpi-grid">
+        @for (ps of projectStats; track ps.project.id) {
+          <div class="project-kpi-card">
+            <div class="project-kpi-header">
+              <h4>{{ ps.project.title }}</h4>
+              <strong>{{ ps.percent }}%</strong>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill project-fill" [style.width.%]="ps.percent"></div>
+            </div>
+            <div class="project-kpi-footer muted">
+              <span>{{ ps.completedMilestones }} / {{ ps.totalMilestones }} jalons complétés</span>
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  }
+</section>

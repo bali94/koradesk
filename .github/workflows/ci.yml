@@ -1,0 +1,46 @@
+name: KoraDesk checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: koradesk
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-owner-only
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d koradesk"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGDATABASE: koradesk
+      PGUSER: postgres
+      PGPASSWORD: ci-owner-only
+      WEB_ORIGIN: http://localhost:8080
+      TEST_BASE_URL: http://127.0.0.1:3000/api
+      TEST_ORIGIN: http://localhost:8080
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run format:check
+      - name: Create isolated CI application role and migrate
+        run: |
+          node --input-type=module -e "import pg from 'pg'; const db=new pg.Client(); await db.connect(); await db.query(\"CREATE ROLE koradesk_app LOGIN PASSWORD 'ci-app-only'\"); await db.end();"
+          node scripts/migrate.mjs
+      - name: Start API and run real PostgreSQL integration tests
+        run: |
+          PGUSER=koradesk_app PGPASSWORD=ci-app-only node api-dist/main.js &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          node --input-type=module -e 'for(let i=0;i<40;i++){try{if((await fetch(process.env.TEST_BASE_URL+"/health")).ok)process.exit(0)}catch{}await new Promise(r=>setTimeout(r,500))}process.exit(1)'
+          node --test scripts/integration.test.mjs

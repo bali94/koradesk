@@ -1,0 +1,12 @@
+@if (vm.isPublicSite()) {
+  <kora-public-site />
+} @else if (vm.localWorkspace) {
+  <kora-live />
+} @else if (vm.inApp) {
+  <kora-demo />
+} @else {
+  <kora-landing />
+}
+@if (!vm.localWorkspace && !vm.isPublicSite()) {
+  <kora-demo-dialogs />
+}

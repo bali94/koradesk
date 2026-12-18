@@ -1,0 +1,24 @@
+@if (vm.view === 'Catégories' && vm.canManage) {
+  <section class="panel">
+    <h1>Vos catégories</h1>
+    <p>
+      Votre secteur propose un point de départ. Ajoutez les catégories utiles à votre organisation,
+      quel que soit votre métier.
+    </p>
+    <div class="category-list">
+      @for (c of vm.categories; track c.name) {
+        <span class="tag">{{ c.name }}</span>
+      }
+    </div>
+    <form (submit)="addCategory($event, newCategory)">
+      <label
+        >Nouvelle catégorie<input
+          #newCategory
+          required
+          maxlength="80"
+          [disabled]="vm.busy"
+          placeholder="Ex. Ressources humaines" /></label
+      ><button class="btn dark" [disabled]="vm.busy">Ajouter</button>
+    </form>
+  </section>
+}

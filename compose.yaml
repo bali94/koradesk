@@ -1,0 +1,91 @@
+name: koradesk
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: koradesk
+      POSTGRES_USER: koradesk_owner
+      POSTGRES_PASSWORD: ${DB_OWNER_PASSWORD:?Copiez .env.docker.example vers .env puis choisissez les mots de passe}
+      APP_DB_PASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD requis}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init-db.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U koradesk_owner -d koradesk']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    ports:
+      - '127.0.0.1:${DB_PORT:-5433}:5432'
+    restart: unless-stopped
+  migrate:
+    build: { context: ., target: api }
+    environment:
+      PGHOST: db
+      PGDATABASE: koradesk
+      PGUSER: koradesk_owner
+      PGPASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD requis}
+    command: [node, scripts/migrate.mjs]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: 'no'
+  api:
+    build: { context: ., target: api }
+    environment:
+      PGHOST: db
+      PGDATABASE: koradesk
+      PGUSER: koradesk_app
+      PGPASSWORD: ${DB_APP_PASSWORD:?DB_APP_PASSWORD requis}
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:${WEB_PORT:-8080}}
+      COOKIE_SECURE: 'false'
+      HOST: 0.0.0.0
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+  web:
+    build: { context: ., target: web }
+    ports: ['${WEB_BIND_IP:-0.0.0.0}:${WEB_PORT:-8080}:80']
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+  superowner:
+    profiles: [admin]
+    build: { context: ., target: api }
+    environment:
+      PGHOST: db
+      PGDATABASE: koradesk
+      PGUSER: koradesk_owner
+      PGPASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD requis}
+      SUPEROWNER_EMAIL: ${SUPEROWNER_EMAIL:-}
+      SUPEROWNER_PASSWORD: ${SUPEROWNER_PASSWORD:-}
+      SUPEROWNER_NAME: ${SUPEROWNER_NAME:-Superowner KoraDesk}
+    command: [node, scripts/create-superowner.mjs]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: 'no'
+  test:
+    profiles: [test]
+    build: { context: ., target: api }
+    environment:
+      TEST_BASE_URL: http://api:3000/api
+      TEST_ORIGIN: http://localhost:${WEB_PORT:-8080}
+      PGHOST: db
+      PGDATABASE: koradesk
+      PGUSER: koradesk_owner
+      PGPASSWORD: ${DB_OWNER_PASSWORD:?DB_OWNER_PASSWORD requis}
+    command: [node, --test, scripts/integration.test.mjs]
+    depends_on:
+      api: { condition: service_healthy }
+volumes:
+  postgres_data:

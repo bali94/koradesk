@@ -1,0 +1,89 @@
+<div class="notification-control">
+  <button
+    class="btn small"
+    (click)="open = !open"
+    [attr.aria-expanded]="open"
+    aria-label="Ouvrir les notifications"
+  >
+    🔔 Notifications
+    @if (data.unread) {
+      <span class="notification-badge">{{ data.unread }}</span>
+    }
+  </button>
+  @if (open) {
+    <section class="notification-panel" aria-label="Centre de notifications">
+      <header>
+        <div class="notification-header-left">
+          <h3>Notifications</h3>
+          <button
+            type="button"
+            class="sound-toggle-btn"
+            (click)="toggleSound()"
+            [title]="soundEnabled ? 'Son activé (cliquez pour couper)' : 'Son coupé (cliquez pour activer)'"
+          >
+            {{ soundEnabled ? '🔊 Son actif' : '🔇 Muet' }}
+          </button>
+        </div>
+        <button class="icon-button" (click)="open = false" aria-label="Fermer les notifications">
+          ×
+        </button>
+      </header>
+      <p class="muted">{{ demo ? 'Simulation locale' : connection }}</p>
+      @if (desktopPermission === 'default') {
+        <button
+          type="button"
+          class="btn small dark"
+          style="width: 100%; margin: 6px 0 10px;"
+          (click)="enableDesktopNotifications()"
+        >
+          🔔 Activer le badge Dock &amp; alertes bureau
+        </button>
+      } @else if (desktopPermission === 'denied') {
+        <p class="muted" style="font-size: 11.5px; margin: 4px 0 8px;">
+          Alertes bureau bloquées dans les réglages du navigateur / macOS.
+        </p>
+      }
+      @if (error) {
+        <p role="alert">{{ error }}</p>
+      }
+      <div class="notification-tools">
+        <select
+          aria-label="Filtrer les notifications"
+          [value]="filter"
+          (change)="filter = $any($event.target).value"
+        >
+          <option value="all">Toutes</option>
+          <option value="unread">Non lues</option>
+          <option value="message">Messages</option>
+          <option value="ticket">Tickets</option></select
+        ><button class="text-link" [disabled]="busy || !data.unread" (click)="markAll()">
+          Tout marquer comme lu
+        </button>
+      </div>
+      @if (demo) {
+        <button class="btn small" (click)="simulate()">Simuler un message reçu</button>
+      }
+      <div class="notification-items">
+        @for (n of filtered; track n.id) {
+          <article [class.unread]="!n.read_at">
+            <button class="notification-link" [disabled]="busy" (click)="activate(n)">
+              <strong>{{ n.title }}</strong
+              ><small
+                >{{ n.kind === 'message' ? 'Messagerie' : 'Ticket' }} ·
+                {{ time(n.created_at) }}</small
+              >
+            </button>
+            @if (!n.read_at) {
+              <button class="text-link" [disabled]="busy" (click)="mark(n)">
+                Marquer comme lu
+              </button>
+            }
+          </article>
+        } @empty {
+          <p>Aucune notification dans cette catégorie.</p>
+        }
+      </div>
+      <p class="muted">100 notifications récentes. Le compteur inclut toutes les non lues.</p>
+    </section>
+  }
+</div>

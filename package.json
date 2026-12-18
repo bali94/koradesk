@@ -1,0 +1,39 @@
+{
+  "name": "koradesk",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs",
+    "build:api": "tsc -p api/tsconfig.json",
+    "start:api": "node api-dist/main.js",
+    "check": "npm run build:api && npm run typecheck && npm run test:unit && npm run test:web && npm run build",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --test api/*.test.cjs",
+    "test:web": "node --test scripts/frontend.test.mjs",
+    "superowner": "node --env-file=.env scripts/create-superowner.mjs",
+    "format": "prettier --write \"api/src/**/*.ts\" \"api/main.ts\" \"api/*.test.cjs\" \"web/app/**/*.{ts,html}\" \"web/main.ts\" \"scripts/*.mjs\" \"build.mjs\" \"package.json\" \"*tsconfig.json\" \"api/tsconfig.json\" \"ARCHITECTURE.md\" \"compose.yaml\"",
+    "format:check": "prettier --check \"api/src/**/*.ts\" \"api/main.ts\" \"api/*.test.cjs\" \"web/app/**/*.{ts,html}\" \"web/main.ts\" \"scripts/*.mjs\" \"build.mjs\" \"package.json\" \"*tsconfig.json\" \"api/tsconfig.json\" \"ARCHITECTURE.md\" \"compose.yaml\""
+  },
+  "dependencies": {
+    "@angular/cdk": "^20.2.14",
+    "@angular/common": "^20.0.0",
+    "@angular/compiler": "^20.0.0",
+    "@angular/core": "^20.0.0",
+    "@angular/platform-browser": "^20.0.0",
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "pg": "^8.16.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zone.js": "~0.15.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "esbuild": "^0.25.0",
+    "jsdom": "26.1.0",
+    "prettier": "3.6.2",
+    "typescript": "~5.8.3"
+  }
+}

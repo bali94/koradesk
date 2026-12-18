@@ -1,0 +1,180 @@
+@if (vm.view === 'Projets') {
+  <div class="workspace-heading">
+    <div>
+      <h1>Projets et jalons</h1>
+      <p>{{ vm.projects.length }} projet(s) · cliquez sur une ligne pour déplier ses tickets liés et jalons.</p>
+    </div>
+  </div>
+  @if (vm.canManage) {
+    <form class="panel live-inline" (submit)="createProject($event, projectTitle)">
+      <label
+        >Nouveau projet<input #projectTitle required maxlength="150" [disabled]="vm.busy" placeholder="Ex: Déploiement site Abidjan" /></label
+      ><button class="btn dark" [disabled]="vm.busy">Créer</button>
+    </form>
+  }
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Projet</th>
+          <th>Tickets liés</th>
+          <th>Jalons</th>
+          <th>Progression</th>
+          <th style="text-align: right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (p of pagedProjects; track p.id) {
+          <tr
+            class="clickable-row"
+            [class.selected-row]="selectedProjectId === p.id"
+            (click)="toggleProject(p)"
+          >
+            <td><strong>📁 {{ p.title }}</strong></td>
+            <td>{{ projectTickets(p.id).length }} ticket(s)</td>
+            <td>{{ completedMilestones(p) }} / {{ p.milestones.length }}</td>
+            <td><span class="tag">{{ progressPercent(p) }}%</span></td>
+            <td style="text-align: right; white-space: nowrap;">
+              <button
+                type="button"
+                class="admin-btn-action"
+                (click)="toggleProject(p); $event.stopPropagation()"
+              >
+                {{ selectedProjectId === p.id ? '▲ Fermer' : '▼ Détails' }}
+              </button>
+              @if (vm.canManage) {
+                <button
+                  type="button"
+                  class="admin-btn-action danger"
+                  [disabled]="vm.busy"
+                  (click)="deleteProject(p, $event)"
+                  title="Supprimer ce projet"
+                >
+                  🗑️ Supprimer
+                </button>
+              }
+            </td>
+          </tr>
+          @if (selectedProjectId === p.id) {
+            <tr class="project-detail-row">
+              <td colspan="5" class="project-detail-cell">
+                <div class="project-detail-box">
+                  <div class="panel-heading" style="margin-bottom: 12px;">
+                    <h3 style="margin: 0;">📁 {{ p.title }} — Détails</h3>
+                    <button type="button" class="btn small outline" (click)="selectedProjectId = null">
+                      Fermer ▲
+                    </button>
+                  </div>
+
+                  <h4 style="margin: 0 0 8px;">Tickets liés ({{ projectTickets(p.id).length }})</h4>
+                  <div class="table-wrap" style="margin-bottom: 16px;">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Ticket</th>
+                          <th>Statut</th>
+                          <th>Priorité</th>
+                          <th>Responsable</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (t of projectTickets(p.id); track t.id) {
+                          <tr class="clickable-row" (click)="openTicket(t)">
+                            <td><strong style="color: var(--primary);">🎫 {{ t.title }}</strong></td>
+                            <td>{{ vm.statusLabel(t.status) }}</td>
+                            <td>{{ vm.priorityLabel(t.priority) }}</td>
+                            <td>{{ vm.ownerName(t.assignee_id) }}</td>
+                          </tr>
+                        } @empty {
+                          <tr>
+                            <td colspan="4" class="muted" style="text-align: center; padding: 12px;">
+                              Aucun ticket lié à ce projet.
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <h4 style="margin: 0 0 8px;">Jalons ({{ p.milestones.length }})</h4>
+                  <div class="table-wrap" style="margin-bottom: 14px;">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th style="width: 48px;">Fait</th>
+                          <th>Jalon</th>
+                          <th>Date cible</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (m of p.milestones; track m.id) {
+                          <tr>
+                            <td>
+                              <input
+                                type="checkbox"
+                                [checked]="m.completed"
+                                [disabled]="vm.busy || !vm.canManage"
+                                (change)="complete(p, m, $any($event.target).checked)"
+                              />
+                            </td>
+                            <td>{{ m.title }}</td>
+                            <td>{{ m.due_at?.slice(0, 10) || '—' }}</td>
+                          </tr>
+                        } @empty {
+                          <tr>
+                            <td colspan="3" class="muted" style="text-align: center; padding: 12px;">
+                              Aucun jalon.
+                            </td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+
+                  @if (vm.canManage) {
+                    <form class="live-inline" (submit)="addMilestone($event, p, milestoneTitle, milestoneDate)">
+                      <label>Jalon<input #milestoneTitle required maxlength="150" [disabled]="vm.busy" /></label>
+                      <label>Date cible<input #milestoneDate type="date" [disabled]="vm.busy" /></label>
+                      <button class="btn small dark" [disabled]="vm.busy">+ Ajouter un jalon</button>
+                    </form>
+                  }
+                </div>
+              </td>
+            </tr>
+          }
+        } @empty {
+          <tr>
+            <td colspan="5" class="muted" style="text-align: center; padding: 20px;">
+              Aucun projet pour cette organisation.
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  @if (vm.projects.length > pageSize) {
+    <div class="pagination-bar">
+      <button
+        type="button"
+        class="btn small outline"
+        [disabled]="page <= 1"
+        (click)="goPage(page - 1)"
+      >
+        ← Précédent
+      </button>
+      <span class="pagination-info">
+        Page {{ page }} / {{ pageCount }} · {{ vm.projects.length }} projet(s)
+      </span>
+      <button
+        type="button"
+        class="btn small outline"
+        [disabled]="page >= pageCount"
+        (click)="goPage(page + 1)"
+      >
+        Suivant →
+      </button>
+    </div>
+  }
+}

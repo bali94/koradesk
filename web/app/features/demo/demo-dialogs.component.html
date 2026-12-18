@@ -1,0 +1,151 @@
+@if (vm.selected && !vm.suspended) {
+  <div class="overlay" (click)="vm.selected = null">
+    <section
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ticket-title"
+      (click)="$event.stopPropagation()"
+    >
+      <div class="drawer-top">
+        <span>KD-{{ vm.selected.id }} · {{ vm.selected.category }}</span
+        ><button class="icon-button" aria-label="Fermer" (click)="vm.selected = null">×</button>
+      </div>
+      <h2 id="ticket-title">{{ vm.selected.title }}</h2>
+      <p>{{ vm.selected.description }}</p>
+      <div class="detail-fields">
+        <label
+          >Statut<select
+            [value]="vm.selected.status"
+            (change)="vm.selected.status = $any($event.target).value"
+          >
+            @for (s of vm.statuses; track s) {
+              <option>{{ s }}</option>
+            }
+          </select></label
+        ><label
+          >Priorité<select
+            [value]="vm.selected.priority"
+            (change)="vm.selected.priority = $any($event.target).value"
+          >
+            @for (p of vm.priorities; track p) {
+              <option>{{ p }}</option>
+            }
+          </select></label
+        >
+      </div>
+      <p>
+        Responsable : <strong>{{ vm.selected.owner }}</strong>
+      </p>
+      <h3>Commentaires</h3>
+      @for (c of vm.selected.comments; track $index) {
+        <div class="comment">
+          <span class="avatar tiny">ÉQ</span>
+          <p>{{ c }}</p>
+        </div>
+      } @empty {
+        <p class="muted">Le premier échange commence ici.</p>
+      }
+      <form (submit)="vm.addComment($event, commentInput)">
+        <label for="comment">Votre commentaire</label
+        ><textarea
+          id="comment"
+          #commentInput
+          required
+          maxlength="2000"
+          placeholder="Ajouter une précision…"
+        ></textarea
+        ><button class="btn dark" type="submit">Publier le commentaire</button>
+      </form>
+    </section>
+  </div>
+}
+@if (vm.newTicket) {
+  <div class="overlay" (click)="vm.newTicket = false">
+    <section
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-title"
+      (click)="$event.stopPropagation()"
+    >
+      <div class="drawer-top">
+        <span class="eyebrow">UNE DEMANDE, UNE SUITE</span
+        ><button class="icon-button" aria-label="Fermer" (click)="vm.newTicket = false">×</button>
+      </div>
+      <h2 id="new-title">Nouveau ticket</h2>
+      <form
+        (submit)="
+          vm.createTicket(
+            $event,
+            title.value,
+            description.value,
+            priority.value,
+            owner.value,
+            category.value
+          )
+        "
+      >
+        <label for="title">Titre</label
+        ><input
+          id="title"
+          #title
+          required
+          maxlength="150"
+          placeholder="Ex. Demander un accès au logiciel"
+        /><label for="description">Description</label
+        ><textarea
+          id="description"
+          #description
+          required
+          maxlength="2000"
+          placeholder="Décrivez le besoin et le contexte…"
+        ></textarea
+        ><label
+          >Service / catégorie<select #category>
+            @for (c of vm.categories; track c) {
+              <option>{{ c }}</option>
+            }
+          </select></label
+        >
+        <div class="detail-fields">
+          <label
+            >Priorité<select #priority>
+              <option>Normale</option>
+              <option>Haute</option>
+              <option>Critique</option>
+              <option>Basse</option>
+            </select></label
+          ><label
+            >Responsable<select #owner>
+              <option>Awa Kouamé</option>
+              <option>Amadou Touré</option>
+              <option>Fatou Diop</option>
+            </select></label
+          >
+        </div>
+        <p class="muted">Ticket fictif, conservé uniquement pendant cette session.</p>
+        <button class="btn dark" type="submit">Créer le ticket ↗</button>
+      </form>
+    </section>
+  </div>
+}
+@if (vm.infoTitle) {
+  <div class="overlay" (click)="vm.infoTitle = ''">
+    <section
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="info-title"
+      (click)="$event.stopPropagation()"
+    >
+      <div class="drawer-top">
+        <span class="eyebrow">KORADESK</span
+        ><button class="icon-button" aria-label="Fermer" (click)="vm.infoTitle = ''">×</button>
+      </div>
+      <h2 id="info-title">{{ vm.infoTitle }}</h2>
+      <p>{{ vm.infoText }}</p>
+      <button class="btn dark" (click)="vm.infoTitle = ''">Compris</button>
+    </section>
+  </div>
+}

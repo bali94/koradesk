@@ -1,0 +1,421 @@
+<div class="app-shell demo-shell">
+  <aside class="sidebar demo-sidebar">
+    <div class="sidebar-top-header">
+      <button class="brand" (click)="vm.home()">
+        <img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" />
+      </button>
+      <div class="sidebar-mobile-tag">
+        <span class="demo-label">DÉMO</span>
+        <button class="text-link mobile-site-link" (click)="vm.home()">Site vitrine ↗</button>
+      </div>
+    </div>
+    <label class="org-label"
+      >ORGANISATION<select [value]="vm.org" (change)="vm.switchOrg($any($event.target).value)">
+        <option>Kora Services</option>
+        <option>Atelier Naya</option>
+      </select></label
+    ><span class="sidebar-label">ESPACE DE TRAVAIL</span>
+    <nav class="sidebar-nav-container" aria-label="Navigation démo">
+      @for (item of vm.appNav; track item.name) {
+        <button
+          class="nav-item"
+          [attr.data-tab]="item.name"
+          [class.current]="vm.view === item.name"
+          (click)="vm.view = item.name; vm.selected = null"
+        >
+          <span class="nav-tab-icon">{{ item.icon }}</span>
+          <span class="nav-tab-text">{{ item.name }}</span>
+        </button>
+      }
+    </nav>
+    <div class="sidebar-bottom">
+      <span class="demo-label">DÉMONSTRATION</span>
+      <p>Données fictives, non conservées après rechargement.</p>
+      <button class="text-link" (click)="vm.home()">← Site vitrine</button>
+    </div>
+  </aside>
+  <main class="app-main">
+    <header class="app-top">
+      <select
+        class="top-org"
+        aria-label="Organisation active"
+        [value]="vm.org"
+        (change)="vm.switchOrg($any($event.target).value)"
+      >
+        <option>Kora Services</option>
+        <option>Atelier Naya</option>
+      </select>
+      @if (!vm.suspended) {
+        <kora-notifications [org]="vm.org" [demo]="true" (navigate)="vm.openDemoNotice($event)" />
+      }
+      <span class="avatar">AK</span>
+    </header>
+    <div class="demo-banner">
+      Espace de démonstration · Aucune connexion au serveur ni paiement réel.
+    </div>
+    <section class="workspace">
+      <div class="workspace-heading">
+        <div>
+          <span class="eyebrow">VOTRE ESPACE, EN MOUVEMENT</span>
+          <h1>{{ vm.view }}</h1>
+          <p>
+            {{
+              vm.view === 'Tableau de bord'
+                ? 'Voici où en est votre équipe aujourd’hui.'
+                : 'Chaque demande mérite une suite claire.'
+            }}
+          </p>
+        </div>
+        @if (vm.view === 'Tickets' || vm.view === 'Board' || vm.view === 'Tableau de bord') {
+          <button class="btn dark" [disabled]="vm.suspended" (click)="vm.newTicket = true">
+            + Nouveau ticket
+          </button>
+        }
+      </div>
+      @if (vm.suspended && vm.view !== 'Abonnement' && vm.view !== 'Administration') {
+        <div class="empty-state">
+          <h2>Organisation suspendue</h2>
+          <p>
+            Simulation d’un abonnement impayé. Les données sont conservées ; l’accès aux tickets est
+            bloqué dans cette démo.
+          </p>
+          <button class="btn dark" (click)="vm.view = 'Abonnement'">Voir l’abonnement</button>
+        </div>
+      } @else {
+        @if (vm.view === 'Tableau de bord') {
+          <div class="metrics">
+            <article>
+              <span>Tickets ouverts</span><strong>{{ vm.openCount }}</strong
+              ><small>À traiter et en cours</small>
+            </article>
+            <article>
+              <span>Priorité haute ou critique</span><strong>{{ vm.urgentCount }}</strong
+              ><small>Demandes à surveiller</small>
+            </article>
+            <article>
+              <span>Tickets résolus</span><strong>{{ vm.resolvedCount }}</strong
+              ><small>Sur cet espace</small>
+            </article>
+            <article>
+              <span>Projets en cours</span><strong>2</strong><small>Avec jalons partagés</small>
+            </article>
+          </div>
+          <div class="panel-heading">
+            <h2>Demandes récentes</h2>
+            <button class="text-link" (click)="vm.view = 'Tickets'">Tout voir ↗</button>
+          </div>
+        }
+        @if (vm.view === 'Tickets' || vm.view === 'Board' || vm.view === 'Tableau de bord') {
+          <div class="filter-bar">
+            <input
+              aria-label="Rechercher un ticket"
+              placeholder="Rechercher un ticket…"
+              [value]="vm.query"
+              (input)="vm.query = $any($event.target).value"
+            /><select
+              aria-label="Filtrer par priorité"
+              [value]="vm.filter"
+              (change)="vm.filter = $any($event.target).value"
+            >
+              <option>Toutes les priorités</option>
+              <option>Critique</option>
+              <option>Haute</option>
+              <option>Normale</option>
+              <option>Basse</option></select
+            ><select
+              aria-label="Filtrer par service"
+              [value]="vm.categoryFilter"
+              (change)="vm.categoryFilter = $any($event.target).value"
+            >
+              <option value="">Tous les services</option>
+              @for (c of vm.categories; track c) {
+                <option>{{ c }}</option>
+              }</select
+            ><span>{{ vm.filtered.length }} ticket(s)</span>
+          </div>
+          @if (vm.view === 'Board') {
+            <p class="board-help">
+              Glissez un ticket avec la poignée ⠿ vers un autre statut. Vous pouvez aussi ouvrir le
+              ticket et choisir son statut.
+            </p>
+            <div class="board" cdkDropListGroup>
+              @for (status of vm.statuses; track status) {
+                <section
+                  class="board-col"
+                  cdkDropList
+                  [cdkDropListData]="status"
+                  (cdkDropListDropped)="vm.dropTicket($event)"
+                >
+                  <h3>
+                    {{ status }} <span>{{ vm.column(status).length }}</span>
+                  </h3>
+                  @for (t of vm.column(status); track t.id) {
+                    <button class="board-card" cdkDrag [cdkDragData]="t" (click)="vm.selected = t">
+                      <span class="drag-handle" cdkDragHandle aria-label="Glisser le ticket">⠿</span
+                      ><span
+                        class="tag"
+                        [class.urgent]="t.priority === 'Haute' || t.priority === 'Critique'"
+                        >{{ t.priority }}</span
+                      >
+                      <h4>{{ t.title }}</h4>
+                      <p>{{ t.category }}</p>
+                      <div>
+                        <span>KD-{{ t.id }}</span
+                        ><span class="avatar tiny">{{ t.owner.slice(0, 2).toUpperCase() }}</span>
+                      </div>
+                    </button>
+                  } @empty {
+                    <p class="empty-column">Aucun ticket</p>
+                  }
+                </section>
+              }
+            </div>
+          } @else {
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Demande</th>
+                    <th>Priorité</th>
+                    <th>Statut</th>
+                    <th>Responsable</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (t of vm.filtered; track t.id) {
+                    <tr>
+                      <td>
+                        <button class="ticket-link" (click)="vm.selected = t">
+                          <small>KD-{{ t.id }} · {{ t.category }}</small
+                          >{{ t.title }}
+                        </button>
+                      </td>
+                      <td>
+                        <span
+                          class="tag"
+                          [class.urgent]="t.priority === 'Haute' || t.priority === 'Critique'"
+                          >{{ t.priority }}</span
+                        >
+                      </td>
+                      <td>
+                        <span class="status" [class.resolved]="t.status === 'Résolu'">{{
+                          t.status
+                        }}</span>
+                      </td>
+                      <td>{{ t.owner }}</td>
+                      <td>
+                        <button
+                          aria-label="Ouvrir le ticket"
+                          class="icon-button"
+                          (click)="vm.selected = t"
+                        >
+                          ↗
+                        </button>
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="5">Aucun ticket ne correspond à votre recherche.</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        }
+        @if (vm.view === 'Projets') {
+          <div class="project-grid">
+            @for (p of vm.projects; track p.title) {
+              <article class="project-card">
+                <span class="tag">En cours</span>
+                <h2>{{ vm.org === 'Kora Services' ? p.title : p.business }}</h2>
+                <p>{{ p.description }}</p>
+                <div class="progress"><i [style.width.%]="vm.projectProgress(p)"></i></div>
+                <span>{{ vm.projectProgress(p) }} % des jalons validés</span>
+                <h3>Jalons</h3>
+                @for (m of p.milestones; track m.name) {
+                  <label class="milestone"
+                    ><input
+                      type="checkbox"
+                      [checked]="m.done"
+                      (change)="m.done = !m.done"
+                    /><span>{{ m.name }}</span
+                    ><small>{{ m.date }}</small></label
+                  >
+                }
+              </article>
+            }
+          </div>
+        }
+        <kora-team-panel
+          [hidden]="vm.view !== 'Journal' && vm.view !== 'Messagerie'"
+          [demo]="true"
+          [org]="vm.org"
+          userId="awa"
+          [canManage]="true"
+          [members]="vm.demoTeamMembers"
+          [projects]="vm.demoTeamProjects"
+          [view]="vm.view"
+          [openChat]="vm.notificationTarget"
+        />
+        @if (vm.view === 'Équipe') {
+          <div class="panel">
+            <h2>Les membres de {{ vm.org }}</h2>
+            <p>Exemple de répartition des rôles. Les invitations réelles ne sont pas activées.</p>
+            @for (member of vm.members; track member.name) {
+              <div class="member">
+                <span class="avatar">{{ member.initials }}</span
+                ><strong>{{ member.name }}</strong
+                ><span>{{ member.role }}</span>
+              </div>
+            }
+          </div>
+        }
+        @if (vm.view === 'Site Vitrine') {
+          <div class="panel website-demo-panel">
+            <div class="website-header-top">
+              <div>
+                <span class="status-badge green">● Vitrine connectée & active</span>
+                <h2>Site Web Vitrine de {{ vm.org }}</h2>
+                <p>
+                  Chaque organisation dispose de sa vitrine web officielle offerte.
+                  Les visiteurs peuvent découvrir vos prestations, vous contacter directement sur WhatsApp ou demander un devis.
+                </p>
+              </div>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <a href="/site/kora-services" target="_blank" class="btn small dark">
+                  Ouvrir le site public ↗
+                </a>
+              </div>
+            </div>
+
+            <div class="website-callout-info" style="margin: 20px 0;">
+              <span class="callout-icon">⚡</span>
+              <div class="callout-text">
+                <strong>Magie du ticketing connecté :</strong>
+                Cliquez sur le bouton ci-dessous pour simuler l'envoi d'un devis par un prospect sur votre site public.
+                Vous verrez le ticket atterrir immédiatement dans votre tableau de bord KoraDesk !
+              </div>
+            </div>
+
+            <button
+              class="btn lime"
+              style="font-size: 15px; padding: 12px 24px; font-weight: 700; margin-bottom: 25px;"
+              (click)="
+                vm.tickets.unshift({
+                  id: 'T-' + (vm.tickets.length + 101),
+                  org: vm.org,
+                  title: '[Site Web] Demande de devis maintenance - Société ABC',
+                  priority: 'Normale',
+                  status: 'À traiter',
+                  category: 'Commercial',
+                  owner: 'Awa Kouamé',
+                  created: 'À l’instant',
+                  description: 'Demande reçue via le site vitrine :\n• Contact : M. Bamba (DG Société ABC)\n• Email : contact@abc.ci\n• Objet : Contrat annuel de maintenance\n\nMessage :\nBonjour, nous souhaiterions obtenir un devis pour la maintenance de nos 14 bureaux à Cocody.',
+                  comments: ['Demande automatique générée depuis le site vitrine']
+                });
+                vm.view = 'Tickets';
+                vm.showInfo('Nouveau ticket créé !', 'La demande de devis envoyée depuis votre site vitrine a été automatiquement convertie en ticket #T-' + (vm.tickets.length + 100) + ' dans votre tableau de bord KoraDesk !');
+              "
+            >
+              ⚡ Tester l'envoi d'une demande de devis (Générer un ticket en direct) ↗
+            </button>
+
+            <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px;">
+              <div class="card" style="padding: 18px; border: 1px solid var(--border); border-radius: 8px;">
+                <h4 style="margin: 0 0 10px;">🎨 Identité & Marque</h4>
+                <p style="margin: 0; font-size: 14px;"><strong>Nom :</strong> {{ vm.demoWebsite.title }}</p>
+                <p style="margin: 0 0 8px; font-size: 14px;"><strong>Slogan :</strong> {{ vm.demoWebsite.tagline }}</p>
+                <p style="margin: 0; font-size: 14px;"><strong>Adresse web :</strong> <code>https://www.koradesk.net/site/kora-services</code></p>
+              </div>
+
+              <div class="card" style="padding: 18px; border: 1px solid var(--border); border-radius: 8px;">
+                <h4 style="margin: 0 0 10px;">✉️ Contact & Email</h4>
+                <p style="margin: 0 0 8px; font-size: 14px;"><strong>Email de contact :</strong> {{ vm.demoWebsite.email }}</p>
+                <p style="margin: 0; font-size: 14px;"><strong>Adresse :</strong> {{ vm.demoWebsite.address }}</p>
+              </div>
+
+              <div class="card" style="padding: 18px; border: 1px solid var(--border); border-radius: 8px; grid-column: 1 / -1;">
+                <h4 style="margin: 0 0 10px;">🛠️ Prestations affichées ({{ vm.demoWebsite.services.length }})</h4>
+                <ul style="margin: 0; padding-left: 20px; font-size: 14px;">
+                  @for (s of vm.demoWebsite.services; track s.title) {
+                    <li style="margin-bottom: 6px;"><strong>{{ s.title }}</strong> : {{ s.description }}</li>
+                  }
+                </ul>
+              </div>
+            </div>
+          </div>
+        }
+        @if (vm.view === 'Abonnement') {
+          <div class="billing">
+            <article class="panel">
+              <span class="eyebrow">VOTRE FORFAIT</span>
+              <h2>Équipe</h2>
+              <span class="status" [class.resolved]="!vm.suspended">{{
+                vm.suspended ? 'Suspendu — simulation' : 'Actif — simulation'
+              }}</span>
+              <p>Abonnement par organisation. Prix et quotas non encore définis.</p>
+              <hr />
+              <h3>Facturation</h3>
+              <p>
+                Aucune facture réelle, aucun prélèvement et aucun prestataire de paiement connecté.
+              </p>
+              <button
+                class="btn dark"
+                (click)="
+                  vm.showInfo(
+                    'Paiement non activé',
+                    'Le prestataire de paiement doit être choisi et configuré avant toute transaction. Aucun paiement ne peut être effectué ici.'
+                  )
+                "
+              >
+                Informations de règlement
+              </button>
+            </article>
+            <article class="panel">
+              <h2>Que se passe-t-il en cas d’impayé ?</h2>
+              <ol>
+                <li>Rappel de l’échéance</li>
+                <li>Délai de grâce configurable</li>
+                <li>Suspension de l’espace de travail</li>
+                <li>Réactivation après paiement vérifié</li>
+              </ol>
+              <p>La suspension ne supprime pas les données.</p>
+            </article>
+          </div>
+        }
+        @if (vm.view === 'Administration') {
+          <div class="panel">
+            <span class="demo-label">SIMULATION SUPER ADMIN</span>
+            <h2>Gestion des organisations</h2>
+            <p>
+              Ce panneau est public dans la démo. Il ne donne accès à aucun client réel. Dans le
+              serveur fourni, ces actions exigent un rôle opérateur.
+            </p>
+            @for (o of vm.organisations; track o) {
+              <div class="admin-row">
+                <div>
+                  <strong>{{ o }}</strong>
+                  <p>{{ vm.suspensions[o] ? 'Suspendu' : 'Actif' }} · Forfait Équipe</p>
+                </div>
+                <button
+                  class="btn small"
+                  [class.dark]="!vm.suspensions[o]"
+                  (click)="vm.toggleSuspension(o)"
+                >
+                  {{ vm.suspensions[o] ? 'Réactiver' : 'Simuler une suspension' }}
+                </button>
+              </div>
+            }
+          </div>
+        }
+      }
+    </section>
+    <nav class="legal-links">
+      <a href="./confidentialite.html">Confidentialité</a
+      ><a href="./conditions.html">Conditions & paiement</a
+      ><a href="./mentions-legales.html">Mentions légales</a>
+    </nav>
+  </main>
+</div>

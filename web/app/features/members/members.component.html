@@ -1,0 +1,79 @@
+@if (vm.view === 'Équipe') {
+  <section class="panel">
+    <div class="workspace-heading" style="margin-bottom: 14px;">
+      <div>
+        <h1>Équipe</h1>
+        <p>{{ vm.members.length }} membre(s) dans cette organisation.</p>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Nom</th>
+            <th>Rôle</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (m of pagedMembers; track m.id) {
+            <tr>
+              <td><strong>{{ m.name }}</strong></td>
+              <td><span class="tag">{{ roleLabel(m.role) }}</span></td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="2" class="muted" style="text-align: center; padding: 18px;">Aucun membre.</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    @if (vm.members.length > pageSize) {
+      <div class="pagination-bar">
+        <button type="button" class="btn small outline" [disabled]="page <= 1" (click)="goPage(page - 1)">
+          ← Précédent
+        </button>
+        <span class="pagination-info">Page {{ page }} / {{ pageCount }} · {{ vm.members.length }} membre(s)</span>
+        <button type="button" class="btn small outline" [disabled]="page >= pageCount" (click)="goPage(page + 1)">
+          Suivant →
+        </button>
+      </div>
+    }
+
+    @if (vm.role === 'admin') {
+      <form
+        class="employee-form"
+        (submit)="
+          addEmployee($event, employeeName, employeeEmail, employeePassword, employeeRole.value)
+        "
+      >
+        <h2>Ajouter un collaborateur</h2>
+        <p>
+          Création d’un compte local. Aucun email n’est envoyé. Utilisez une adresse qui n’a
+          pas déjà de compte et communiquez le mot de passe par un canal approprié.
+        </p>
+        <fieldset [disabled]="vm.busy">
+          <label>Nom<input #employeeName required maxlength="100" /></label
+          ><label>Email<input #employeeEmail type="email" required maxlength="254" /></label
+          ><label
+            >Mot de passe initial<input
+              #employeePassword
+              type="password"
+              required
+              minlength="12"
+              maxlength="128"
+              autocomplete="new-password" /></label
+          ><label
+            >Rôle<select #employeeRole>
+              <option value="member">Collaborateur</option>
+              <option value="manager">Responsable</option>
+              <option value="requester">Demandeur</option>
+            </select></label
+          ><button class="btn dark">Créer le collaborateur</button>
+        </fieldset>
+      </form>
+    }
+  </section>
+}

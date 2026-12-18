@@ -1,0 +1,333 @@
+@if (visible) {
+  <div class="workspace-heading">
+    <div>
+      <h2>Messagerie</h2>
+      <p>
+        {{
+          demo
+            ? 'Simulation locale · fichiers conservés jusqu’au rechargement.'
+            : 'Conversations privées et groupes de votre organisation.'
+        }}
+      </p>
+    </div>
+    <div class="chat-header-actions">
+      <label class="my-status-label">
+        <span>Mon statut</span>
+        <select
+          [value]="myStatus"
+          [disabled]="busy"
+          (change)="setStatus($any($event.target).value)"
+        >
+          <option value="online">🟢 En ligne</option>
+          <option value="busy">🔴 Occupé</option>
+          <option value="offline">⚪ Déconnecté</option>
+        </select>
+      </label>
+    </div>
+  </div>
+  @if (error) {
+    <p class="live-alert" role="alert">{{ error }}</p>
+  }
+  <div class="teams-chat-container">
+    <!-- Left Sidebar: Conversations & Groups (Teams style) -->
+    <aside class="teams-chat-sidebar">
+      <div class="teams-sidebar-section">
+        <div class="teams-section-header">
+          <span>COLLÈGUES</span>
+        </div>
+        <div class="teams-peer-list">
+          @for (m of peers; track m.id) {
+            <button
+              class="teams-peer-item"
+              [class.active]="peer === m.id"
+              (click)="choose(m.id, false)"
+            >
+              <div class="teams-avatar-wrap">
+                <span class="teams-avatar">{{ m.name.slice(0, 2).toUpperCase() }}</span>
+                <span
+                  class="teams-presence-dot"
+                  [class.online]="status(m.id) === 'online'"
+                  [class.busy]="status(m.id) === 'busy'"
+                  [class.offline]="status(m.id) === 'offline'"
+                ></span>
+              </div>
+              <div class="teams-peer-info">
+                <div class="teams-peer-name-row">
+                  <strong class="teams-peer-name">{{ m.name }}</strong>
+                  @if (counts['peer:' + m.id]) {
+                    <span class="teams-unread-badge">{{ counts['peer:' + m.id] }}</span>
+                  }
+                </div>
+                <small class="teams-peer-role">{{ m.role === 'admin' ? 'Administrateur' : m.role === 'manager' ? 'Responsable' : 'Collaborateur' }}</small>
+              </div>
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="teams-sidebar-section">
+        <div class="teams-section-header">
+          <span>GROUPES</span>
+          <button
+            type="button"
+            class="teams-add-group-btn"
+            (click)="showNewGroup = !showNewGroup"
+            title="Nouveau groupe"
+          >
+            {{ showNewGroup ? '✕' : '+' }}
+          </button>
+        </div>
+
+        @if (showNewGroup) {
+          <form class="teams-new-group-form" (submit)="createGroup($event)">
+            <fieldset [disabled]="busy">
+              <input
+                required
+                maxlength="100"
+                placeholder="Nom du groupe..."
+                [value]="groupName"
+                (input)="groupName = $any($event.target).value"
+              />
+              <div class="teams-group-members-select">
+                <small>Membres à inviter :</small>
+                @for (m of peers; track m.id) {
+                  <label class="group-check">
+                    <input
+                      type="checkbox"
+                      [checked]="selected.has(m.id)"
+                      (change)="toggle(m.id, $any($event.target).checked)"
+                    />
+                    {{ m.name }}
+                  </label>
+                }
+              </div>
+              <button class="btn dark small" style="width: 100%; margin-top: 8px;">Créer le groupe</button>
+            </fieldset>
+          </form>
+        }
+
+        <div class="teams-peer-list">
+          @for (g of groups; track g.id) {
+            <button
+              class="teams-peer-item group-item"
+              [class.active]="group === g.id"
+              (click)="choose(g.id, true)"
+            >
+              <div class="teams-avatar-wrap">
+                <span class="teams-avatar group-avatar">#</span>
+              </div>
+              <div class="teams-peer-info">
+                <div class="teams-peer-name-row">
+                  <strong class="teams-peer-name">{{ g.name }}</strong>
+                  @if (counts['group:' + g.id]) {
+                    <span class="teams-unread-badge">{{ counts['group:' + g.id] }}</span>
+                  }
+                </div>
+                <small class="teams-peer-role">{{ g.members.length }} participants</small>
+              </div>
+            </button>
+          } @empty {
+            <p class="muted" style="font-size: 12px; padding: 6px 12px;">Aucun groupe pour le moment.</p>
+          }
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Conversation Pane (Teams style) -->
+    <section class="teams-chat-main">
+      @if (peer || group) {
+        <!-- Teams Conversation Header -->
+        <header class="teams-chat-header">
+          <div class="teams-header-left">
+            <div class="teams-avatar-wrap">
+              <span class="teams-avatar" [class.group-avatar]="!!group">
+                {{ group ? '#' : (conversationName ? conversationName.slice(0, 2).toUpperCase() : '?') }}
+              </span>
+              @if (!group && peer) {
+                <span
+                  class="teams-presence-dot"
+                  [class.online]="status(peer) === 'online'"
+                  [class.busy]="status(peer) === 'busy'"
+                  [class.offline]="status(peer) === 'offline'"
+                ></span>
+              }
+            </div>
+            <div class="teams-header-meta">
+              <h3 class="teams-header-title">{{ conversationName }}</h3>
+              <span class="teams-header-subtitle">
+                @if (group) {
+                  Participants : {{ participantNames }}
+                } @else {
+                  ● {{ label(status(peer)) }}
+                }
+              </span>
+            </div>
+          </div>
+          <div class="teams-header-actions">
+            @if (!demo && (counts['peer:' + peer] || counts['group:' + group])) {
+              <button class="btn small" [disabled]="busy" (click)="markConversation()">
+                ✓ Marquer comme lu
+              </button>
+            }
+            <button class="icon-button" [disabled]="busy" (click)="refresh()" title="Actualiser la conversation">
+              @if (busy) {
+                <span class="kora-spinner kora-spinner-xs"></span>
+              } @else {
+                🔄
+              }
+            </button>
+          </div>
+        </header>
+
+        <!-- Messages Scroll Area -->
+        <div class="teams-messages-scroll" #scrollContainer aria-live="polite">
+          @if (loadingMessages) {
+            <div class="chat-loading-wrap">
+              <span class="kora-spinner"></span>
+              <p>Chargement des messages…</p>
+            </div>
+          } @else {
+            <div class="teams-messages-inner">
+              @for (m of messages; track m.id) {
+                <div class="teams-message-row" [class.mine]="m.sender_id === userId">
+                  @if (m.sender_id !== userId) {
+                    <span class="teams-msg-avatar" [title]="name(m.sender_id)">
+                      {{ name(m.sender_id).slice(0, 2).toUpperCase() }}
+                    </span>
+                  }
+                  <div class="teams-msg-content-wrap">
+                    <div class="teams-msg-header">
+                      <strong class="teams-msg-sender">{{ m.sender_id === userId ? 'Vous' : name(m.sender_id) }}</strong>
+                      <time class="teams-msg-time">{{ time(m.created_at) }}</time>
+                    </div>
+                    <div class="teams-msg-bubble">
+                      @if (m.kind === 'file') {
+                        <div class="teams-file-attachment">
+                          <span class="file-icon">📄</span>
+                          <div class="file-info">
+                            <strong class="file-name">{{ m.body }}</strong>
+                            <small>Pièce jointe</small>
+                          </div>
+                          <button class="teams-download-btn" [disabled]="busy" (click)="download(m)" title="Télécharger">
+                            ↓ Télécharger
+                          </button>
+                        </div>
+                      } @else if (m.kind === 'call_link') {
+                        <div class="teams-call-card">
+                          <span class="call-icon">📹</span>
+                          <div class="call-info">
+                            <strong>Réunion / Appel vidéo</strong>
+                            <a [href]="m.body" target="_blank" rel="noopener noreferrer" class="call-join-link">
+                              Rejoindre la réunion ↗
+                            </a>
+                          </div>
+                        </div>
+                      } @else {
+                        <p class="teams-msg-text">{{ m.body }}</p>
+                      }
+                    </div>
+                  </div>
+                </div>
+              } @empty {
+                <div class="teams-empty-conversation">
+                  <span class="teams-empty-icon">💬</span>
+                  <h4>Démarrez la conversation</h4>
+                  <p>Envoyez un premier message ou partagez un document.</p>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <!-- Teams Compose Box (Compact, modern, with actions) -->
+        <div class="teams-compose-box">
+          <form class="teams-compose-form" (submit)="send($event, 'text')">
+            <div class="teams-input-wrapper">
+              <textarea
+                #messageInput
+                class="teams-input-textarea"
+                required
+                maxlength="4000"
+                rows="1"
+                placeholder="Écrivez un message... (Entrée pour envoyer, Maj+Entrée pour saut de ligne)"
+                [value]="draft"
+                (input)="draft = $any($event.target).value; adjustInputHeight($event.target)"
+                (keydown)="onKeydown($event)"
+              ></textarea>
+              
+              <div class="teams-compose-toolbar">
+                <div class="teams-toolbar-left">
+                  <!-- Joindre un fichier -->
+                  <label class="teams-toolbar-btn" title="Joindre un fichier (10 Mo max)">
+                    <span>📎</span>
+                    <input
+                      type="file"
+                      style="display: none;"
+                      [disabled]="busy"
+                      (change)="upload($event)"
+                    />
+                  </label>
+                  <!-- Partager un lien d'appel -->
+                  <button
+                    type="button"
+                    class="teams-toolbar-btn"
+                    title="Partager un lien de réunion / visio"
+                    (click)="showCallModal = !showCallModal"
+                  >
+                    <span>📹</span>
+                  </button>
+                </div>
+                
+                <button
+                  type="submit"
+                  class="teams-send-btn"
+                  [disabled]="busy || !draft.trim()"
+                  title="Envoyer le message"
+                >
+                  @if (busy) {
+                    <span class="kora-spinner kora-spinner-xs kora-spinner-white"></span>
+                  } @else {
+                    <span>➤</span>
+                  }
+                </button>
+              </div>
+            </div>
+
+            @if (showCallModal) {
+              <div class="teams-call-inline-modal">
+                <div class="teams-call-modal-header">
+                  <strong>Partager un lien d’appel vidéo</strong>
+                  <button type="button" class="close-btn" (click)="showCallModal = false">✕</button>
+                </div>
+                <div class="teams-call-modal-body">
+                  <input
+                    type="url"
+                    placeholder="https://meet.google.com/... ou Teams / Zoom"
+                    [value]="call"
+                    (input)="call = $any($event.target).value"
+                  />
+                  <button
+                    type="button"
+                    class="btn dark small"
+                    [disabled]="busy || !call.trim()"
+                    (click)="sendCallLink($event)"
+                  >
+                    Partager le lien
+                  </button>
+                </div>
+              </div>
+            }
+          </form>
+        </div>
+      } @else {
+        <div class="teams-no-conversation-selected">
+          <div class="teams-welcome-card">
+            <span class="teams-welcome-icon">💬</span>
+            <h3>Vos conversations KoraDesk</h3>
+            <p>Sélectionnez un collègue ou un groupe dans le menu de gauche pour démarrer ou poursuivre un échange.</p>
+          </div>
+        </div>
+      }
+    </section>
+  </div>
+}

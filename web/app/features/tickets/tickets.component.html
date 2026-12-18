@@ -1,0 +1,441 @@
+@if (vm.view === 'Tickets' || vm.view === 'Board') {
+  <div class="workspace-heading">
+    <div>
+      <h1>{{ vm.view }}</h1>
+      <p>
+        @if (vm.view === 'Tickets') {
+          {{ vm.ticketTotal }} ticket(s) au total · affichage par page de {{ vm.ticketPageSize }}.
+        } @else {
+          {{ vm.tickets.length }} ticket(s) chargé(s) sur le tableau Kanban.
+        }
+      </p>
+    </div>
+    <div class="header-action-buttons">
+      <button class="btn secondary" (click)="vm.exportTicketsCsv()" title="Exporter la liste au format Excel/CSV">
+        📥 Exporter CSV
+      </button>
+      <button class="btn dark" [disabled]="vm.busy" (click)="vm.creating = !vm.creating">
+        {{ vm.creating ? 'Fermer le formulaire' : '+ Nouveau ticket' }}
+      </button>
+    </div>
+  </div>
+  @if (vm.creating) {
+    <form
+      class="panel"
+      (submit)="
+        createTicket($event, title.value, description.value, priority.value, category.value, assignee.value, project.value)
+      "
+    >
+      <fieldset [disabled]="vm.busy">
+        <label>Titre *<input #title required maxlength="150" placeholder="Ex: Gestion de la paie" /></label
+        ><label>Description (optionnel)<textarea #description maxlength="2000" placeholder="Détails de la demande…"></textarea></label
+        ><label
+          >Catégorie<select #category>
+            @for (c of vm.categories; track c.name) {
+              <option [value]="c.name">{{ c.name }}</option>
+            }
+          </select></label
+        ><label
+          >Priorité<select #priority>
+            <option value="normal">Normale</option>
+            <option value="high">Haute</option>
+            <option value="critical">Critique</option>
+            <option value="low">Basse</option>
+          </select></label
+        ><label
+          >Projet (optionnel)<select #project>
+            <option value="">-- Aucun projet --</option>
+            @for (p of vm.projects; track p.id) {
+              <option [value]="p.id">{{ p.title }}</option>
+            }
+          </select></label
+        ><label [style.display]="vm.role === 'requester' ? 'none' : 'block'"
+          >Attribuer à (Responsable)<select #assignee>
+            <option value="">Non attribué</option>
+            @for (m of vm.assignableMembers; track m.id) {
+              <option [value]="m.id">{{ m.name }} ({{ m.role === 'admin' ? 'Admin' : m.role === 'manager' ? 'Responsable' : 'Collaborateur' }})</option>
+            }
+          </select></label
+        ><button type="submit" class="btn dark" [disabled]="vm.busy">
+          {{ vm.busy ? 'Enregistrement…' : 'Enregistrer le ticket' }}
+        </button>
+      </fieldset>
+    </form>
+  }
+  <div class="filter-bar">
+    <input
+      aria-label="Rechercher"
+      placeholder="Rechercher un ticket…"
+      [value]="vm.query"
+      (input)="onSearchInput($any($event.target).value)"
+    /><select
+      aria-label="Priorité"
+      [value]="vm.priorityFilter"
+      (change)="vm.priorityFilter = $any($event.target).value; onFilterChange()"
+    >
+      <option value="">Toutes les priorités</option>
+      @for (p of vm.priorities; track p.value) {
+        <option [value]="p.value">{{ p.label }}</option>
+      }
+    </select>
+    @if (vm.role !== 'requester') {
+      <select
+        aria-label="Responsable"
+        [value]="vm.assigneeFilter"
+        (change)="vm.assigneeFilter = $any($event.target).value; onFilterChange()"
+      >
+        <option value="">Tous les responsables</option>
+        <option value="unassigned">Non attribué</option>
+        @for (m of vm.members; track m.id) {
+          <option [value]="m.id">{{ m.name }}</option>
+        }
+      </select>
+    }
+  </div>
+  @if (vm.view === 'Board') {
+    <p class="board-help">
+      Glissez les tickets avec la poignée ⠿. Le statut est enregistré après validation du serveur.
+      Au clavier, ouvrez le ticket et choisissez son statut.
+    </p>
+    <div class="live-board" cdkDropListGroup>
+      @for (s of vm.statuses; track s.value) {
+        <section
+          class="board-col"
+          cdkDropList
+          [cdkDropListData]="s.value"
+          (cdkDropListDropped)="dropTicket($event)"
+        >
+          <h3>{{ s.label }}</h3>
+          @for (t of vm.column(s.value); track t.id) {
+            <button
+              class="board-card"
+              cdkDrag
+              [cdkDragData]="t"
+              [cdkDragDisabled]="vm.busy"
+              [disabled]="vm.busy"
+              (click)="vm.selectTicket(t)"
+            >
+              <span class="drag-handle" cdkDragHandle aria-label="Glisser le ticket">⠿</span
+              ><span
+                class="tag"
+                [class.urgent]="t.priority === 'high' || t.priority === 'critical'"
+                >{{ vm.priorityLabel(t.priority) }}</span
+              >
+              <h4>{{ t.title }}</h4>
+              <p>
+                {{ t.category }} · {{ vm.ownerName(t.assignee_id) }}
+                @if (t.project_title) {
+                  · 📁 {{ t.project_title }}
+                }
+              </p>
+              @if (t.total_time_minutes) {
+                <span class="card-time-badge">⏱️ {{ vm.formatDuration(t.total_time_minutes) }}</span>
+              }
+            </button>
+          } @empty {
+            <p class="muted">Aucun ticket</p>
+          }
+        </section>
+      }
+    </div>
+  } @else {
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Demande</th>
+            <th>Priorité</th>
+            <th>Statut</th>
+            <th>Responsable</th>
+            <th>Temps</th>
+            @if (vm.canManage) {
+              <th style="text-align: right;">Action</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (t of vm.pagedTickets; track t.id) {
+            <tr
+              class="clickable-row"
+              [class.selected-row]="vm.selected?.id === t.id"
+              (click)="vm.selectTicket(t)"
+            >
+              <td>
+                <button class="ticket-link" [disabled]="vm.busy">
+                  {{ t.title }}
+                  <small>
+                    {{ t.category }}
+                    @if (t.project_title) {
+                      · 📁 {{ t.project_title }}
+                    }
+                  </small>
+                </button>
+              </td>
+              <td>{{ vm.priorityLabel(t.priority) }}</td>
+              <td>{{ vm.statusLabel(t.status) }}</td>
+              <td>{{ vm.ownerName(t.assignee_id) }}</td>
+              <td>
+                <span class="time-pill">⏱️ {{ vm.formatDuration(t.total_time_minutes || 0) }}</span>
+              </td>
+              @if (vm.canManage) {
+                <td style="text-align: right;">
+                  <button
+                    type="button"
+                    class="admin-btn-action danger"
+                    [disabled]="vm.busy"
+                    (click)="deleteTicket(t, $event)"
+                    title="Supprimer ce ticket"
+                  >
+                    🗑️ Supprimer
+                  </button>
+                </td>
+              }
+            </tr>
+          } @empty {
+            <tr>
+              <td [attr.colspan]="vm.canManage ? 6 : 5">
+                {{ vm.ticketsLoading ? 'Chargement des tickets…' : 'Aucun ticket pour cette sélection.' }}
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    @if (vm.ticketTotal > vm.ticketPageSize) {
+      <div class="pagination-bar">
+        <button
+          type="button"
+          class="btn small outline"
+          [disabled]="vm.ticketsLoading || vm.ticketPage <= 1"
+          (click)="goTicketsPage(vm.ticketPage - 1)"
+        >
+          ← Précédent
+        </button>
+        <span class="pagination-info">
+          Page {{ vm.ticketPage }} / {{ vm.ticketPageCount }} · {{ vm.ticketTotal }} ticket(s)
+        </span>
+        <button
+          type="button"
+          class="btn small outline"
+          [disabled]="vm.ticketsLoading || vm.ticketPage >= vm.ticketPageCount"
+          (click)="goTicketsPage(vm.ticketPage + 1)"
+        >
+          Suivant →
+        </button>
+      </div>
+    }
+  }
+  @if (vm.selected) {
+    <div class="overlay" (click)="vm.selected = null">
+      <section
+        class="drawer ticket-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ticket-title"
+        (click)="$event.stopPropagation()"
+      >
+        <div class="drawer-top">
+          <span>
+            KD-{{ vm.selected.id.slice(0, 8) }} · {{ vm.selected.category }}
+            @if (vm.selected.project_title) {
+              · 📁 {{ vm.selected.project_title }}
+            }
+          </span>
+          <div style="display: flex; align-items: center; gap: 8px;">
+            @if (vm.canManage) {
+              <button
+                type="button"
+                class="admin-btn-action danger"
+                [disabled]="vm.busy"
+                (click)="deleteTicket(vm.selected)"
+                title="Supprimer définitivement ce ticket"
+              >
+                🗑️ Supprimer
+              </button>
+            }
+            <button class="icon-button" aria-label="Fermer le détail" (click)="vm.selected = null">
+              ×
+            </button>
+          </div>
+        </div>
+        <h2 id="ticket-title" class="ticket-drawer-title">{{ vm.selected.title }}</h2>
+
+      <!-- Portail Client : Stepper d'avancement pour le demandeur -->
+      @if (vm.role === 'requester') {
+        <div class="client-progress-tracker">
+          <h4>Progression du traitement</h4>
+          <div class="stepper">
+            <div class="step" [class.active]="vm.selected.status === 'new' || vm.selected.status === 'in_progress' || vm.selected.status === 'resolved' || vm.selected.status === 'closed'">
+              <span class="step-num">1</span>
+              <span class="step-label">Reçue</span>
+            </div>
+            <div class="step-line" [class.active]="vm.selected.status === 'in_progress' || vm.selected.status === 'resolved' || vm.selected.status === 'closed'"></div>
+            <div class="step" [class.active]="vm.selected.status === 'in_progress' || vm.selected.status === 'resolved' || vm.selected.status === 'closed'">
+              <span class="step-num">2</span>
+              <span class="step-label">En cours</span>
+            </div>
+            <div class="step-line" [class.active]="vm.selected.status === 'resolved' || vm.selected.status === 'closed'"></div>
+            <div class="step" [class.active]="vm.selected.status === 'resolved' || vm.selected.status === 'closed'">
+              <span class="step-num">3</span>
+              <span class="step-label">Résolue</span>
+            </div>
+            <div class="step-line" [class.active]="vm.selected.status === 'closed'"></div>
+            <div class="step" [class.active]="vm.selected.status === 'closed'">
+              <span class="step-num">4</span>
+              <span class="step-label">Clôturée</span>
+            </div>
+          </div>
+        </div>
+      }
+
+      <p class="ticket-description-text">{{ vm.selected.description }}</p>
+
+      @if (vm.role !== 'requester') {
+        <fieldset class="detail-fields" [disabled]="vm.busy">
+          <label
+            >Statut<select
+              [value]="vm.selected.status"
+              (change)="patchTicket({ status: $any($event.target).value })"
+            >
+              @for (s of vm.statuses; track s.value) {
+                <option [value]="s.value" [selected]="s.value === vm.selected.status">{{ s.label }}</option>
+              }
+            </select></label
+          ><label
+            >Priorité<select
+              [value]="vm.selected.priority"
+              (change)="patchTicket({ priority: $any($event.target).value })"
+            >
+              @for (p of vm.priorities; track p.value) {
+                <option [value]="p.value" [selected]="p.value === vm.selected.priority">{{ p.label }}</option>
+              }
+            </select></label
+          ><label
+            >Responsable<select
+              [value]="vm.selected.assignee_id ?? ''"
+              (change)="patchTicket({ assigneeId: $any($event.target).value || null })"
+            >
+              <option value="" [selected]="!vm.selected.assignee_id">Non attribué</option>
+              @for (m of vm.assignableMembers; track m.id) {
+                <option [value]="m.id" [selected]="m.id === vm.selected.assignee_id">{{ m.name }}</option>
+              }
+            </select></label
+          ><label
+            >Projet<select
+              [value]="vm.selected.project_id ?? ''"
+              (change)="patchTicket({ projectId: $any($event.target).value || null })"
+            >
+              <option value="" [selected]="!vm.selected.project_id">-- Aucun projet --</option>
+              @for (p of vm.projects; track p.id) {
+                <option [value]="p.id" [selected]="p.id === vm.selected.project_id">{{ p.title }}</option>
+              }
+            </select></label
+          >
+        </fieldset>
+
+        <!-- Section Suivi du Temps (Time Tracking) -->
+        <div class="time-tracking-section">
+          <div class="time-tracking-header">
+            <h3>⏱️ Suivi du Temps Passé</h3>
+            <span class="time-total-badge">{{ vm.formatDuration(vm.totalTicketTimeMinutes) }} cumulées</span>
+          </div>
+
+          <div class="timer-box">
+            <span class="timer-display">{{ timerFormatted }}</span>
+            <div class="timer-controls">
+              @if (!timerRunning) {
+                <button type="button" class="btn small" (click)="startTimer()">▶️ Démarrer chronomètre</button>
+              } @else {
+                <button type="button" class="btn small primary" (click)="stopTimer()">⏹️ Arrêter & enregistrer</button>
+                <button type="button" class="btn small text-btn" (click)="cancelTimer()">Annuler</button>
+              }
+            </div>
+          </div>
+
+          <form class="time-manual-form" (submit)="addManualTime($event, manualMin, manualDesc, manualBillable)">
+            <div class="time-inputs">
+              <label class="min-label">
+                <span>Durée (min)</span>
+                <input #manualMin type="number" min="1" max="1440" placeholder="ex: 45" required />
+              </label>
+              <label class="desc-label">
+                <span>Description de l'intervention</span>
+                <input #manualDesc type="text" placeholder="Intervention sur le ticket…" />
+              </label>
+              <label class="checkbox-label">
+                <input #manualBillable type="checkbox" checked />
+                <span>Facturable</span>
+              </label>
+              <button type="submit" class="btn small dark" [disabled]="vm.busy">Ajouter</button>
+            </div>
+          </form>
+
+          @if (vm.timeEntries.length) {
+            <div class="time-entries-list">
+              @for (entry of vm.timeEntries; track entry.id) {
+                <div class="time-entry-item">
+                  <div class="time-entry-info">
+                    <strong class="entry-duration">{{ vm.formatDuration(entry.duration_minutes) }}</strong>
+                    <span class="entry-meta">{{ entry.user_name || 'Collaborateur' }} · {{ entry.description || 'Intervention' }}</span>
+                    @if (entry.billable) {
+                      <span class="billable-pill">Facturable</span>
+                    }
+                  </div>
+                  <button type="button" class="icon-button delete-entry-btn" title="Supprimer" (click)="deleteTimeEntry(entry.id)">×</button>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      }
+
+      <h3>Commentaires</h3>
+      @for (c of vm.comments; track c.id) {
+        <article class="comment">
+          <div class="comment-content">
+            <p>{{ c.body }}</p>
+            @if (c.file_id) {
+              <div class="comment-attachment">
+                <button
+                  type="button"
+                  class="attachment-badge"
+                  [disabled]="vm.busy"
+                  (click)="downloadCommentFile(c)"
+                  title="Télécharger la pièce jointe"
+                >
+                  📎 {{ c.file_name || 'Fichier joint' }}
+                </button>
+              </div>
+            }
+          </div>
+        </article>
+      } @empty {
+        <p class="muted">Aucun commentaire.</p>
+      }
+
+      <form (submit)="addComment($event, comment, fileInput)">
+        <label
+          >Nouveau commentaire<textarea
+            #comment
+            required
+            maxlength="2000"
+            [disabled]="vm.busy"
+            placeholder="Écrivez votre commentaire… Vous pouvez taguer un collaborateur avec @nom"
+          ></textarea></label
+        >
+        <span class="mention-hint muted">💡 Astuce : Mentionnez un collaborateur avec &#64;nom pour lui envoyer une notification directe.</span>
+        <label class="comment-file-label">
+          <span>📎 Joindre un fichier (max 10 Mo)</span>
+          <input
+            #fileInput
+            type="file"
+            class="comment-file-input"
+            [disabled]="vm.busy"
+          />
+        </label>
+        <button class="btn dark" [disabled]="vm.busy">Publier</button>
+      </form>
+    </section>
+  </div>
+}
+}

@@ -1,0 +1,301 @@
+@if (vm.view === 'Administration' && vm.user.is_operator) {
+  <section class="panel">
+    <h1>Administration plateforme</h1>
+    <p class="muted">
+      Gestion centrale des organisations, abonnements et accès. Toutes les modifications sont consignées dans le journal d'audit.
+    </p>
+
+    <details class="panel" style="margin: 20px 0 24px;">
+      <summary style="font-size: 15px; font-weight: 700; cursor: pointer; color: var(--ink); padding: 4px 0;">
+        ➕ Créer une nouvelle organisation & administrateur
+      </summary>
+      <form #organisationForm (submit)="createOrganisation($event, organisationForm)" style="margin-top: 16px;">
+        <fieldset [disabled]="vm.busy">
+          <label>Nom de l’organisation<input name="organisation" required maxlength="150" /></label>
+          <label
+            >Secteur<select name="sector">
+              @for (s of vm.sectors; track s.id) {
+                <option [value]="s.id">{{ s.label }}</option>
+              }
+            </select></label
+          >
+          <label style="display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; cursor: pointer;">
+            <input
+              type="checkbox"
+              style="width: auto; margin: 0;"
+              [checked]="useExistingAdmin"
+              (change)="useExistingAdmin = $any($event.target).checked"
+            />
+            <span style="font-weight: 600; color: #0369a1;">
+              Dirigeant déjà existant (rattacher cette entreprise à son compte email actuel)
+            </span>
+          </label>
+          @if (!useExistingAdmin) {
+            <label
+              >Nom de l’administrateur<input name="name" required maxlength="100" autocomplete="off"
+            /></label>
+          }
+          <label
+            >{{ useExistingAdmin ? 'Email du dirigeant existant' : 'Email de l’administrateur' }}<input
+              name="email"
+              type="email"
+              required
+              maxlength="254"
+              autocomplete="off"
+          /></label>
+          @if (!useExistingAdmin) {
+            <label
+              >Mot de passe initial<input
+                name="password"
+                type="password"
+                required
+                minlength="12"
+                maxlength="128"
+                autocomplete="new-password"
+            /></label>
+          } @else {
+            <p class="muted" style="font-size: 12.5px; margin: 0;">
+              Son mot de passe actuel reste inchangé. Cette nouvelle organisation apparaîtra automatiquement dans son menu <strong>ORGANISATION</strong>.
+            </p>
+          }
+          <label
+            >Forfait<select name="plan">
+              <option value="essential">Essentiel</option>
+              <option value="team">Équipe</option>
+              <option value="organisation">Organisation</option>
+            </select></label
+          >
+          <label
+            >Accès initial<select name="status">
+              <option value="suspended">Suspendu — en attente de règlement</option>
+              <option value="trial">Essai de 14 jours</option>
+            </select></label
+          >
+          <p class="muted" style="font-size: 12.5px;">
+            Après vérification du paiement, vous pourrez activer l’abonnement directement dans le tableau ci-dessous en indiquant sa date de validité.
+          </p>
+          <button class="btn dark" type="submit">Créer l’organisation et son administrateur</button>
+        </fieldset>
+      </form>
+    </details>
+
+    <!-- Interactive Editable Table of Organisations -->
+    <div class="admin-table-container">
+      <div class="admin-table-toolbar">
+        <div class="admin-table-search">
+          <span class="search-icon">🔍</span>
+          <input
+            type="search"
+            placeholder="Rechercher une organisation, secteur, statut..."
+            [value]="searchQuery"
+            (input)="searchQuery = $any($event.target).value; page = 1"
+          />
+        </div>
+        <div class="admin-stats-summary">
+          <span class="admin-stat-pill">Total : {{ stats.total }}</span>
+          <span class="admin-stat-pill active">Actives : {{ stats.active }}</span>
+          <span class="admin-stat-pill trial">Essai : {{ stats.trial }}</span>
+          <span class="admin-stat-pill suspended">Suspendues : {{ stats.suspended }}</span>
+        </div>
+      </div>
+
+      <div class="admin-table-scroll">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>Organisation</th>
+              <th>Secteur</th>
+              <th>Membres / Tickets</th>
+              <th>Forfait</th>
+              <th>Statut</th>
+              <th>Échéance</th>
+              <th style="text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (o of pagedOrgs; track o.id) {
+              @if (editingId === o.id) {
+                <!-- Inline Edit Row -->
+                <tr class="editing">
+                  <td>
+                    <input
+                      class="admin-table-input"
+                      [value]="editName"
+                      (input)="editName = $any($event.target).value"
+                      placeholder="Nom de l'organisation"
+                      required
+                    />
+                    <small style="display:block; margin-top:4px; color:#64748b; font-size:10.5px">ID: {{ o.id.slice(0, 8) }}…</small>
+                  </td>
+                  <td>
+                    <span class="muted" style="font-size: 12px;">{{ sectorLabel(o.sector) }}</span>
+                  </td>
+                  <td>
+                    <span class="admin-metrics-pill">{{ o.members_count ?? 0 }} 👥 · {{ o.tickets_count ?? 0 }} 🎫</span>
+                  </td>
+                  <td>
+                    <select class="admin-table-select" [value]="editPlan" (change)="editPlan = $any($event.target).value">
+                      <option value="essential">Essentiel</option>
+                      <option value="team">Équipe</option>
+                      <option value="organisation">Organisation</option>
+                    </select>
+                  </td>
+                  <td>
+                    <select class="admin-table-select" [value]="editStatus" (change)="editStatus = $any($event.target).value">
+                      <option value="active">Actif</option>
+                      <option value="suspended">Suspendu</option>
+                      <option value="trial">Essai</option>
+                    </select>
+                  </td>
+                  <td>
+                    <input
+                      type="date"
+                      class="admin-table-input"
+                      style="width: 140px;"
+                      [value]="editPaidThrough"
+                      (input)="editPaidThrough = $any($event.target).value"
+                    />
+                  </td>
+                  <td style="text-align: right;">
+                    <div class="admin-actions-cell" style="justify-content: flex-end;">
+                      <button
+                        type="button"
+                        class="admin-btn-action primary"
+                        [disabled]="savingId === o.id || vm.busy"
+                        (click)="saveEdit(o)"
+                        title="Enregistrer les modifications"
+                      >
+                        @if (savingId === o.id) {
+                          <span class="kora-spinner kora-spinner-xs kora-spinner-white"></span>
+                        } @else {
+                          💾 Enregistrer
+                        }
+                      </button>
+                      <button
+                        type="button"
+                        class="admin-btn-action"
+                        [disabled]="savingId === o.id || vm.busy"
+                        (click)="cancelEdit()"
+                        title="Annuler"
+                      >
+                        ✕ Annuler
+                      </button>
+                    </div>
+                    <div style="margin-top: 6px;">
+                      <input
+                        class="admin-table-input"
+                        style="font-size: 11.5px; width: 100%;"
+                        [value]="editReason"
+                        (input)="editReason = $any($event.target).value"
+                        placeholder="Justificatif / N° de reçu audit (optionnel)"
+                      />
+                    </div>
+                  </td>
+                </tr>
+              } @else {
+                <!-- Standard Display Row -->
+                <tr>
+                  <td class="admin-org-cell">
+                    <strong>{{ o.name }}</strong>
+                    <small>Créée le {{ formatDate(o.created_at) }} · ID: {{ o.id.slice(0, 8) }}…</small>
+                  </td>
+                  <td>
+                    <span style="font-size: 12.5px; color: #475569;">{{ sectorLabel(o.sector) }}</span>
+                  </td>
+                  <td>
+                    <span class="admin-metrics-pill" title="Membres et Tickets">
+                      👥 {{ o.members_count ?? 0 }} · 🎫 {{ o.tickets_count ?? 0 }}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="admin-table-badge" [class]="'badge-plan-' + o.plan">
+                      {{ planLabel(o.plan) }}
+                    </span>
+                  </td>
+                  <td>
+                    <span class="admin-table-badge" [class]="'badge-status-' + o.status">
+                      {{ statusLabel(o.status) }}
+                    </span>
+                  </td>
+                  <td>
+                    <span [style.color]="isExpired(o.paid_through || o.trial_ends_at) ? '#dc2626' : '#1e293b'" [style.font-weight]="isExpired(o.paid_through || o.trial_ends_at) ? '700' : '500'">
+                      {{ formatDate(o.paid_through || o.trial_ends_at) }}
+                      @if (isExpired(o.paid_through || o.trial_ends_at)) {
+                        <small style="display:block; color:#dc2626; font-size:10px;">Expiré</small>
+                      }
+                    </span>
+                  </td>
+                  <td style="text-align: right;">
+                    <div class="admin-actions-cell" style="justify-content: flex-end;">
+                      <button
+                        type="button"
+                        class="admin-btn-action"
+                        [disabled]="savingId === o.id || vm.busy"
+                        (click)="startEdit(o)"
+                        title="Modifier directement l'organisation"
+                      >
+                        ✏️ Modifier
+                      </button>
+                      @if (o.status === 'active') {
+                        <button
+                          type="button"
+                          class="admin-btn-action danger"
+                          [disabled]="savingId === o.id || vm.busy"
+                          (click)="quickToggleStatus(o)"
+                          title="Suspendre l'accès immédiatement"
+                        >
+                          @if (savingId === o.id) {
+                            <span class="kora-spinner kora-spinner-xs"></span>
+                          } @else {
+                            ⏸ Suspendre
+                          }
+                        </button>
+                      } @else {
+                        <button
+                          type="button"
+                          class="admin-btn-action success"
+                          [disabled]="savingId === o.id || vm.busy"
+                          (click)="quickToggleStatus(o)"
+                          title="Activer pour 30 jours"
+                        >
+                          @if (savingId === o.id) {
+                            <span class="kora-spinner kora-spinner-xs"></span>
+                          } @else {
+                            ▶ Activer
+                          }
+                        </button>
+                      }
+                    </div>
+                  </td>
+                </tr>
+              }
+            } @empty {
+              <tr>
+                <td colspan="7" style="text-align: center; padding: 30px; color: #64748b;">
+                  @if (searchQuery) {
+                    Aucune organisation ne correspond à votre recherche « {{ searchQuery }} ».
+                  } @else {
+                    Aucune organisation enregistrée.
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      @if (filteredOrgs.length > pageSize) {
+        <div class="pagination-bar" style="padding: 12px 16px;">
+          <button type="button" class="btn small outline" [disabled]="page <= 1" (click)="goPage(page - 1)">
+            ← Précédent
+          </button>
+          <span class="pagination-info">
+            Page {{ page }} / {{ pageCount }} · {{ filteredOrgs.length }} organisation(s)
+          </span>
+          <button type="button" class="btn small outline" [disabled]="page >= pageCount" (click)="goPage(page + 1)">
+            Suivant →
+          </button>
+        </div>
+      }
+    </div>
+  </section>
+}

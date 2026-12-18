@@ -1,0 +1,25 @@
+<section class="panel auth-panel">
+  <span class="eyebrow">VOTRE ESPACE DE TRAVAIL</span>
+  <h1>Se connecter</h1>
+  <p>
+    Utilisez les identifiants transmis par votre administrateur. Pour obtenir un accès, contactez
+    votre organisation ou l’équipe KoraDesk.
+  </p>
+  <form (submit)="authenticate($event, email.value, password.value)">
+    <fieldset [disabled]="vm.busy">
+      <label for="email">Adresse email</label>
+      <input id="email" #email type="email" required maxlength="254" autocomplete="username" />
+      <label for="password">Mot de passe</label>
+      <input
+        id="password"
+        #password
+        type="password"
+        required
+        maxlength="128"
+        autocomplete="current-password"
+      />
+      <button type="submit" class="btn dark">Se connecter</button>
+    </fieldset>
+  </form>
+
+</section>

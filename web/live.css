@@ -342,6 +342,133 @@
   max-width: 1000px;
   margin: 0 auto;
 }
+.live-main.cabinet-wide {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 3% 56px;
+}
+.website-management.accounting-page {
+  max-width: 100%;
+  width: 100%;
+  margin: 0;
+}
+.accounting-page .website-header-card,
+.accounting-page .website-form-card {
+  padding: 12px 14px;
+}
+.accounting-page .new-post-form {
+  margin-bottom: 12px;
+  padding: 12px;
+}
+.accounting-page h4 {
+  margin: 12px 0 8px;
+}
+.letters-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  margin-bottom: 10px;
+}
+.letters-search-wrap {
+  position: relative;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.letters-search-input {
+  width: 100%;
+  padding: 8px 32px 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13.5px;
+  background: #ffffff;
+}
+.letters-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 15px;
+  cursor: pointer;
+  padding: 2px 5px;
+}
+.letters-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.letter-filter-pill {
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.letter-filter-pill:hover {
+  border-color: var(--primary, #0ea5e9);
+  color: #0369a1;
+}
+.letter-filter-pill.active {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+.letter-filter-pill.sent.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+.letter-filter-pill.signed.active {
+  background: #15803d;
+  border-color: #15803d;
+  color: #ffffff;
+}
+.letter-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.letter-status-badge.draft {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+.letter-status-badge.sent {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+}
+.letter-status-badge.signed {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+.letter-row-sent {
+  background: #f0f9ff !important;
+}
+.letter-row-sent td:first-child {
+  border-left: 4px solid #0284c7;
+}
+.letter-row-signed {
+  background: #f0fdf4 !important;
+}
+.letter-row-signed td:first-child {
+  border-left: 4px solid #16a34a;
+}
 .website-header-card {
   background: white;
   border-radius: 12px;

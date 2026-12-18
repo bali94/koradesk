@@ -1,35 +1,20 @@
-<div class="website-management">
-  <div class="website-header-card">
-    <div class="website-header-top">
-      <div>
-        <div class="website-badge-row">
-          <span class="status-badge green">● Suite Cabinet Comptable OHADA / DGI CI</span>
-          <span class="pill-badge">⚡ Automatisation SYSCOHADA</span>
-        </div>
-        <h2>Espace Cabinet d’Expertise Comptable</h2>
-        <p class="subtitle">
-          Générez vos lettres de mission Word &amp; PDF avec logo et charte cabinet, importez vos factures FNE (DGI) en masse et contrôlez vos relevés &amp; rapprochements bancaires.
-        </p>
-      </div>
-    </div>
-  </div>
-
+<div class="website-management accounting-page">
   @if (notice) {
-    <div class="live-message">{{ notice }}</div>
+    <div class="live-message" style="margin-bottom: 10px; padding: 10px 14px;">{{ notice }}</div>
   }
   @if (error) {
-    <div class="live-alert">{{ error }}</div>
+    <div class="live-alert" style="margin-bottom: 10px; padding: 10px 14px;">{{ error }}</div>
   }
 
-  <div class="website-tabs-nav">
+  <div class="website-tabs-nav" style="margin-bottom: 12px;">
     <button class="subtab-btn" [class.active]="activeTab === 'letters'" (click)="selectSubTab('letters')">
-      📄 Lettres de Mission ({{ lettersTotal }})
+      📄 Lettres de Mission ({{ letterCounts.all || lettersTotal }})
     </button>
     <button class="subtab-btn" [class.active]="activeTab === 'fne'" (click)="selectSubTab('fne')">
-      🧾 Factures FNE (DGI CI)
+      🧾 Factures FNE
     </button>
     <button class="subtab-btn" [class.active]="activeTab === 'bank'" (click)="selectSubTab('bank')">
-      🏦 Relevés &amp; Rapprochement Bancaire
+      🏦 Relevés &amp; Rapprochement
     </button>
   </div>
 
@@ -38,7 +23,7 @@
        ===================================================================== -->
   @if (activeTab === 'letters') {
     <!-- PROFIL & LOGO DU CABINET (ENREGISTRÉ UNE FOIS POUR TOUTES) -->
-    <div class="card website-form-card" style="margin-bottom: 14px;">
+    <div class="card website-form-card" style="margin-bottom: 10px; padding: 10px 14px;">
       <div class="panel-heading" style="margin-bottom: 0; align-items: center;">
         <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
           @if (draftLogoUrl) {
@@ -55,11 +40,6 @@
           <div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
               <strong>{{ draftCabinetName || vm.currentOrgName }}</strong>
-              <span
-                style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.15);"
-                [style.background]="draftBrandColor"
-                title="Couleur charte cabinet"
-              ></span>
               @if (draftLogoUrl) {
                 <span class="status-badge green" style="font-size: 11px;">Logo enregistré ✓</span>
               } @else {
@@ -139,23 +119,6 @@
               <input [value]="draftCabinetNetwork" (input)="draftCabinetNetwork = $any($event.target).value" placeholder="Ex: Membre du réseau/Network Member Empacta" />
             </label>
             <label>
-              <span>Couleur charte cabinet</span>
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <input
-                  type="color"
-                  style="width: 46px; height: 38px; padding: 2px; cursor: pointer;"
-                  [value]="draftBrandColor"
-                  (input)="draftBrandColor = $any($event.target).value"
-                />
-                <input
-                  style="flex: 1;"
-                  [value]="draftBrandColor"
-                  (input)="draftBrandColor = $any($event.target).value"
-                  placeholder="#0369A1"
-                />
-              </div>
-            </label>
-            <label>
               <span>Associé signataire</span>
               <input [value]="draftSignatoryName" (input)="draftSignatoryName = $any($event.target).value" placeholder="Ex: Lassana Ouédraogo" />
             </label>
@@ -178,15 +141,10 @@
     </div>
 
     <div class="card website-form-card">
-      <div class="panel-heading" style="margin-bottom: 14px;">
-        <div>
-          <h3 style="margin: 0;">Générateur de Lettres de Mission</h3>
-          <p class="section-desc" style="margin: 4px 0 0;">
-            Export Word (.docx) &amp; PDF (.pdf) fidèle au modèle, avec logo enregistré, forfait en lettres et lettre d’acceptation synchronisée.
-          </p>
-        </div>
+      <div class="panel-heading" style="margin-bottom: 10px; align-items: center;">
+        <h3 style="margin: 0;">Lettres de Mission</h3>
         <button type="button" class="btn dark small" (click)="toggleNewLetterForm()">
-          {{ showLetterForm ? 'Fermer le formulaire' : '+ Nouvelle lettre de mission' }}
+          {{ showLetterForm ? 'Fermer' : '+ Nouvelle lettre' }}
         </button>
       </div>
 
@@ -428,7 +386,57 @@
         </form>
       }
 
-      <div class="table-wrap" style="margin-top: 14px;">
+      <!-- BARRE DE RECHERCHE & FILTRE PAR STATUT -->
+      <div class="letters-toolbar">
+        <div class="letters-search-wrap">
+          <input
+            type="text"
+            class="letters-search-input"
+            [value]="letterSearch"
+            (input)="onLetterSearchInput($any($event.target).value)"
+            placeholder="🔍 Rechercher par client, N° lettre, dirigeant ou secteur…"
+          />
+          @if (letterSearch) {
+            <button type="button" class="letters-search-clear" (click)="clearLetterSearch()" title="Effacer">✕</button>
+          }
+        </div>
+        <div class="letters-status-pills">
+          <button
+            type="button"
+            class="letter-filter-pill"
+            [class.active]="letterStatusFilter === ''"
+            (click)="setLetterStatusFilter('')"
+          >
+            Toutes ({{ letterCounts.all }})
+          </button>
+          <button
+            type="button"
+            class="letter-filter-pill"
+            [class.active]="letterStatusFilter === 'draft'"
+            (click)="setLetterStatusFilter('draft')"
+          >
+            📝 Brouillons ({{ letterCounts.draft }})
+          </button>
+          <button
+            type="button"
+            class="letter-filter-pill sent"
+            [class.active]="letterStatusFilter === 'sent'"
+            (click)="setLetterStatusFilter('sent')"
+          >
+            ✉️ Envoyées ({{ letterCounts.sent }})
+          </button>
+          <button
+            type="button"
+            class="letter-filter-pill signed"
+            [class.active]="letterStatusFilter === 'signed'"
+            (click)="setLetterStatusFilter('signed')"
+          >
+            ✅ Signées ({{ letterCounts.signed }})
+          </button>
+        </div>
+      </div>
+
+      <div class="table-wrap" style="margin-top: 8px;">
         <table>
           <thead>
             <tr>
@@ -442,8 +450,13 @@
           </thead>
           <tbody>
             @for (l of letters; track l.id) {
-              <tr>
-                <td><strong>N° {{ l.reference }}</strong></td>
+              <tr
+                [class.letter-row-sent]="l.status === 'sent'"
+                [class.letter-row-signed]="l.status === 'signed'"
+              >
+                <td>
+                  <strong>N° {{ l.reference }}</strong>
+                </td>
                 <td>
                   <strong>{{ l.client_name }} {{ l.legal_form }}</strong>
                   @if (l.director_name) {
@@ -452,19 +465,41 @@
                 </td>
                 <td>{{ l.activity_sector || '—' }}</td>
                 <td style="white-space: nowrap;"><strong>{{ formatFcfa(l.total_annual) }}</strong></td>
-                <td>
-                  <select
-                    class="admin-table-select"
-                    [value]="l.status"
-                    [disabled]="busy"
-                    (change)="changeLetterStatus(l, $any($event.target).value)"
-                  >
-                    <option value="draft">Brouillon</option>
-                    <option value="sent">Envoyée</option>
-                    <option value="signed">Signée ✓</option>
-                  </select>
+                <td style="white-space: nowrap;">
+                  <div style="display: inline-flex; align-items: center; gap: 6px;">
+                    @if (l.status === 'sent') {
+                      <span class="letter-status-badge sent">✉️ Envoyée</span>
+                    } @else if (l.status === 'signed') {
+                      <span class="letter-status-badge signed">✅ Signée</span>
+                    } @else {
+                      <span class="letter-status-badge draft">📝 Brouillon</span>
+                    }
+                    <select
+                      class="admin-table-select"
+                      style="padding: 3px 6px; font-size: 12px;"
+                      [value]="l.status"
+                      [disabled]="busy"
+                      title="Changer le statut"
+                      (change)="changeLetterStatus(l, $any($event.target).value)"
+                    >
+                      <option value="draft">Brouillon</option>
+                      <option value="sent">Envoyée</option>
+                      <option value="signed">Signée</option>
+                    </select>
+                  </div>
                 </td>
                 <td style="text-align: right; white-space: nowrap;">
+                  @if (l.status === 'draft') {
+                    <button
+                      type="button"
+                      class="admin-btn-action"
+                      title="Marquer comme envoyée au client"
+                      [disabled]="busy"
+                      (click)="changeLetterStatus(l, 'sent')"
+                    >
+                      ✉️
+                    </button>
+                  }
                   <button
                     type="button"
                     class="admin-btn-action primary"
@@ -517,7 +552,11 @@
             } @empty {
               <tr>
                 <td colspan="6" class="muted" style="text-align: center; padding: 20px;">
-                  Aucune lettre de mission enregistrée. Cliquez sur « + Nouvelle lettre de mission » pour générer la première en quelques secondes.
+                  @if (letterSearch || letterStatusFilter) {
+                    Aucune lettre de mission ne correspond à votre recherche ou à ce statut.
+                  } @else {
+                    Aucune lettre de mission enregistrée. Cliquez sur « + Nouvelle lettre de mission » pour générer la première en quelques secondes.
+                  }
                 </td>
               </tr>
             }
@@ -540,25 +579,22 @@
        ===================================================================== -->
   @if (activeTab === 'fne') {
     <div class="card website-form-card">
-      <h3>Import Massif de Factures Normalisées FNE (DGI Côte d’Ivoire)</h3>
-      <p class="section-desc">
-        Sélectionnez 1 à 5 000 PDFs FNE d’un coup (découpage automatique en paquets de 50 dans un même lot) : extraction rapide, détection Achat/Vente par NCC, ventilation TVA 18 % / Exo 0 %, alerte immobilisations (24x), contrôle des doublons et export Sage Ligne 100 v7.
-      </p>
+      <h3 style="margin: 0 0 10px;">Factures FNE (DGI CI)</h3>
 
       <form class="new-post-form" (submit)="importFne($event, fneFileInput)">
         <div class="form-grid">
           <label>
-            <span>Nom du dossier client *</span>
+            <span>Dossier client *</span>
             <input required [value]="fneDossierName" (input)="fneDossierName = $any($event.target).value" placeholder="Ex: DISMA-CI" />
           </label>
           <label>
-            <span>NCC du dossier client (pour distinguer Achats vs Ventes)</span>
+            <span>NCC dossier</span>
             <input [value]="fneDossierNcc" (input)="fneDossierNcc = $any($event.target).value" placeholder="Ex: 0601425B" />
           </label>
           <div class="full-width media-upload-field">
-            <span class="upload-field-title">Fichiers PDF FNE (glissez-déposez ou cliquez — jusqu’à 5 000 PDFs par lot)</span>
             <div
               class="post-media-dropzone dropzone-interactive"
+              style="padding: 12px;"
               [class.dropzone-active]="fneDragOver"
               (dragover)="onFneDragOver($event)"
               (dragleave)="onFneDragLeave($event)"
@@ -566,9 +602,8 @@
               (click)="fneFileInput.click()"
             >
               <div class="dropzone-center">
-                <span style="font-size: 26px;">📄</span>
-                <strong>Glissez-déposez vos factures PDF FNE ici (300, 1 000 ou 5 000 PDFs)</strong>
-                <span class="field-hint">ou cliquez pour parcourir · Envoi automatique par paquets de 50 sans blocage</span>
+                <strong>📄 Glissez-déposez vos PDFs FNE ici (ou cliquez)</strong>
+                <span class="field-hint">Jusqu’à 5 000 PDFs par lot · Envoi automatique par paquets de 50</span>
               </div>
               <input #fneFileInput type="file" multiple accept="application/pdf" (change)="onFneFilesSelected($event)" hidden />
             </div>
@@ -781,21 +816,18 @@
        ===================================================================== -->
   @if (activeTab === 'bank') {
     <div class="card website-form-card">
-      <h3>Relevés Bancaires &amp; Rapprochement Automatique</h3>
-      <p class="section-desc">
-        Importez un relevé PDF (BACI, SGBCI, NSIA, Ecobank…) ou un export CSV bancaire : détection automatique des pages manquantes dans les scans, extraction des chèques &amp; frais (631 / TOB / Timbre 100 F), et rapprochement avec le Grand-Livre Banque (521).
-      </p>
+      <h3 style="margin: 0 0 10px;">Relevés Bancaires &amp; Rapprochement</h3>
 
       <form class="new-post-form" (submit)="importBank($event, bankFileInput)">
         <div class="form-grid">
           <label>
-            <span>Nom du dossier client *</span>
+            <span>Dossier client *</span>
             <input required [value]="bankDossierName" (input)="bankDossierName = $any($event.target).value" placeholder="Ex: CODIPAD SARL" />
           </label>
           <div class="full-width media-upload-field">
-            <span class="upload-field-title">Fichier Relevé Bancaire (glissez-déposez un PDF ou CSV)</span>
             <div
               class="post-media-dropzone dropzone-interactive"
+              style="padding: 12px;"
               [class.dropzone-active]="bankDragOver"
               (dragover)="onBankDragOver($event)"
               (dragleave)="onBankDragLeave($event)"
@@ -803,9 +835,8 @@
               (click)="bankFileInput.click()"
             >
               <div class="dropzone-center">
-                <span style="font-size: 26px;">🏦</span>
-                <strong>{{ selectedBankFile ? selectedBankFile.name : 'Glissez-déposez votre relevé bancaire (PDF ou CSV) ici' }}</strong>
-                <span class="field-hint">ou cliquez pour sélectionner · PDF natif, PDF scanné (BACI, SGCI, NSIA, Ecobank…) ou CSV e-banking</span>
+                <strong>🏦 {{ selectedBankFile ? selectedBankFile.name : 'Glissez-déposez votre relevé bancaire (PDF ou CSV) ici' }}</strong>
+                <span class="field-hint">PDF ou CSV e-banking (BACI, SGCI, NSIA, Ecobank…)</span>
               </div>
               <input #bankFileInput type="file" accept="application/pdf,.csv,text/csv" (change)="onBankFileSelected($event)" hidden />
             </div>

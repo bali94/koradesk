@@ -236,28 +236,61 @@ export class AccountingService {
 
   async listMissionLetters(req: TenantRequest, query?: any) {
     staff(req.context);
+    const orgId = req.context.organisationId;
     const page = Math.max(1, parseInt(String(query?.page ?? '1'), 10) || 1);
     const pageSize = Math.min(50, Math.max(1, parseInt(String(query?.pageSize ?? '10'), 10) || 10));
     const offset = (page - 1) * pageSize;
+    const q = String(query?.q ?? '').trim().slice(0, 120);
+    const statusFilter = ['draft', 'sent', 'signed'].includes(String(query?.status ?? ''))
+      ? String(query.status)
+      : '';
 
-    const [countRes, itemsRes] = await Promise.all([
+    const whereParts: string[] = ['organisation_id=$1'];
+    const params: any[] = [orgId];
+    if (statusFilter) {
+      params.push(statusFilter);
+      whereParts.push(`status=$${params.length}`);
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      const p = `$${params.length}`;
+      whereParts.push(
+        `(reference ILIKE ${p} OR client_name ILIKE ${p} OR director_name ILIKE ${p} OR activity_sector ILIKE ${p})`,
+      );
+    }
+    const whereSql = whereParts.join(' AND ');
+
+    const [statsRes, countRes, itemsRes] = await Promise.all([
       this.db.query(
-        'SELECT count(*)::int AS total FROM mission_letters WHERE organisation_id=$1',
-        [req.context.organisationId],
+        `SELECT count(*)::int AS all_count,
+                count(*) FILTER (WHERE status='draft')::int AS draft_count,
+                count(*) FILTER (WHERE status='sent')::int AS sent_count,
+                count(*) FILTER (WHERE status='signed')::int AS signed_count
+         FROM mission_letters
+         WHERE organisation_id=$1`,
+        [orgId],
       ),
+      this.db.query(`SELECT count(*)::int AS total FROM mission_letters WHERE ${whereSql}`, params),
       this.db.query(
         `SELECT id, reference, client_name, legal_form, director_name, activity_sector,
                 total_annual, effective_date, status, created_at
          FROM mission_letters
-         WHERE organisation_id=$1
+         WHERE ${whereSql}
          ORDER BY created_at DESC
-         LIMIT $2 OFFSET $3`,
-        [req.context.organisationId, pageSize, offset],
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, pageSize, offset],
       ),
     ]);
+    const st = statsRes.rows[0] || {};
     return {
       items: itemsRes.rows,
       total: countRes.rows[0]?.total ?? 0,
+      counts: {
+        all: st.all_count ?? 0,
+        draft: st.draft_count ?? 0,
+        sent: st.sent_count ?? 0,
+        signed: st.signed_count ?? 0,
+      },
       page,
       pageSize,
     };
@@ -546,6 +579,7 @@ export class AccountingService {
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     );
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
@@ -570,6 +604,7 @@ export class AccountingService {
       .slice(0, 40);
     const filename = `Lettre_Mission_${String(row.reference).replace(/\//g, '-')}_${safeClient}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,

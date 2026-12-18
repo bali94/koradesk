@@ -15,6 +15,7 @@ import {
   TableLayoutType,
   TableRow,
   TextRun,
+  VerticalAlign,
   WidthType,
 } from 'docx';
 
@@ -25,6 +26,8 @@ export type LogoAsset = {
   data: Buffer;
   mime_type: string;
 } | null;
+
+const FONT_NAME = 'Times New Roman';
 
 export const DEFAULT_GENERAL_CONDITIONS_TEXT = `Domaine d’application
 Les présentes conditions sont applicables aux conventions portant sur les missions conclues entre le professionnel de l’expertise comptable et son client ou adhérent.
@@ -146,7 +149,7 @@ export function normalizeBrandHex(raw?: string | null): string {
       .map((c) => c + c)
       .join('');
   }
-  return '0369A1';
+  return '000000';
 }
 
 function getLogoInfo(logo?: LogoAsset): {
@@ -243,10 +246,23 @@ function parseGeneralConditions(
   return clauses;
 }
 
+function parseBulletItem(rawLine: string): { lead: string | null; rest: string } {
+  const clean = String(rawLine || '')
+    .trim()
+    .replace(/^[•\-\*▪◦–—]+\s*/, '')
+    .trim();
+  const colonIdx = clean.indexOf(':');
+  if (colonIdx > 1 && colonIdx <= 70) {
+    const lead = clean.slice(0, colonIdx).trim();
+    const rest = clean.slice(colonIdx + 1).trim();
+    if (lead && rest) return { lead, rest };
+  }
+  return { lead: null, rest: clean };
+}
+
 function getLetterMeta(letter: any) {
   const cabinetName = String(letter.cabinet_name || 'CABINET D’EXPERTISE COMPTABLE').trim();
   const cabinetNetwork = String(letter.cabinet_network || '').trim();
-  const brandHex = normalizeBrandHex(letter.brand_color);
   const clientName = String(letter.client_name || '').trim();
   const clientFull = `${clientName}${letter.legal_form ? ' ' + letter.legal_form : ''}`.trim();
   const clientSubtitle = String(letter.client_subtitle || '').trim();
@@ -283,7 +299,6 @@ function getLetterMeta(letter: any) {
   return {
     cabinetName,
     cabinetNetwork,
-    brandHex,
     clientName,
     clientFull,
     clientSubtitle,
@@ -302,21 +317,21 @@ function getLetterMeta(letter: any) {
   };
 }
 
-function parseBulletItem(rawLine: string): { lead: string | null; rest: string } {
-  const clean = String(rawLine || '')
-    .trim()
-    .replace(/^[•\-\*▪◦–—]+\s*/, '')
-    .trim();
-  const colonIdx = clean.indexOf(':');
-  if (colonIdx > 1 && colonIdx <= 70) {
-    const lead = clean.slice(0, colonIdx).trim();
-    const rest = clean.slice(colonIdx + 1).trim();
-    if (lead && rest) return { lead, rest };
-  }
-  return { lead: null, rest: clean };
+function run(text: string, opts: { bold?: boolean; italics?: boolean; size?: number; color?: string; underline?: boolean } = {}) {
+  return new TextRun({
+    text,
+    font: FONT_NAME,
+    bold: opts.bold,
+    italics: opts.italics,
+    size: opts.size ?? 22, // 11pt Times New Roman (exact model size)
+    color: opts.color ?? '000000',
+    ...(opts.underline ? { underline: {} } : {}),
+  });
 }
 
-function buildDocxBulletList(rawText: string): Paragraph[] {
+const MODEL_BLUE = '2E74B5';
+
+function buildDocxDashList(rawText: string, textColor = '000000'): Paragraph[] {
   return String(rawText || '')
     .split('\n')
     .map((l) => l.trim())
@@ -324,20 +339,22 @@ function buildDocxBulletList(rawText: string): Paragraph[] {
     .map((l) => {
       const { lead, rest } = parseBulletItem(l);
       return new Paragraph({
-        bullet: { level: 0 },
-        spacing: { after: 80 },
+        alignment: AlignmentType.JUSTIFIED,
+        indent: { left: 540, hanging: 220 },
+        spacing: { after: 100 },
         children: lead
           ? [
-              new TextRun({ text: `${lead} : `, bold: true, size: 20 }),
-              new TextRun({ text: rest, size: 20 }),
+              run('- ', { size: 22 }),
+              run(`${lead} : `, { bold: true, size: 22, color: textColor }),
+              run(rest, { size: 22, color: textColor }),
             ]
-          : [new TextRun({ text: rest, size: 20 })],
+          : [run('- ', { size: 22 }), run(rest, { size: 22, color: textColor })],
       });
     });
 }
 
 /* =====================================================================
- * 1. EXPORT WORD (.DOCX) — FIDÈLE AU MODÈLE DE LETTRE DE MISSION
+ * 1. EXPORT WORD (.DOCX) — FIDÈLE AU MODÈLE ORIGINAL (TIMES NEW ROMAN)
  * ===================================================================== */
 export async function buildMissionLetterDocx(
   letter: any,
@@ -345,26 +362,30 @@ export async function buildMissionLetterDocx(
 ): Promise<Buffer> {
   const meta = getLetterMeta(letter);
   const logoInfo = getLogoInfo(logo);
-  const coverLogoDim = logoInfo ? fitDimensions(logoInfo.width, logoInfo.height, 190, 78) : null;
-  const headerLogoDim = logoInfo ? fitDimensions(logoInfo.width, logoInfo.height, 84, 30) : null;
+  const coverLogoDim = logoInfo ? fitDimensions(logoInfo.width, logoInfo.height, 190, 84) : null;
+  const headerLogoDim = logoInfo ? fitDimensions(logoInfo.width, logoInfo.height, 110, 34) : null;
 
-  const sectionBanner = (title: string) =>
+  const sectionHeading = (roman: string, title: string) =>
     new Paragraph({
       spacing: { before: 240, after: 120 },
-      shading: { type: ShadingType.CLEAR, fill: meta.brandHex, color: 'auto' },
+      keepNext: true,
+      children: [run(`${roman}.  ${title.toUpperCase()}`, { bold: true, size: 22 })],
+    });
+
+  const subHeading = (code: string, title: string) =>
+    new Paragraph({
+      spacing: { before: 180, after: 80 },
+      keepNext: true,
       children: [
-        new TextRun({
-          text: `  ${title.toUpperCase()}  `,
-          bold: true,
-          color: 'FFFFFF',
-          size: 21,
-          font: 'Calibri',
-        }),
+        run(`${code}. `, { size: 19 }),
+        run(title, { bold: true, size: 22 }),
       ],
     });
 
-  const tableColWidths = [5568, 2016, 2016]; // 9600 DXA total (A4 width 11906 - 2*1153 margins)
-  const cellMargins = { top: 100, bottom: 100, left: 140, right: 140 };
+  // Table Honoraires — IDENTIQUE au modèle (bordures noires, fond blanc, Mensuel grisé si 0, TOTAL aligné à droite)
+  const tableColWidths = [6528, 1536, 1536]; // 9600 DXA total (68% / 16% / 16%)
+  const cellMargins = { top: 80, bottom: 80, left: 120, right: 120 };
+  const blackBorder = { style: BorderStyle.SINGLE, size: 6, color: '000000' };
 
   const missionRows = [
     new TableRow({
@@ -373,100 +394,100 @@ export async function buildMissionLetterDocx(
       children: ['Rubriques', 'Mensuel', 'Annuel'].map(
         (head, idx) =>
           new TableCell({
-            shading: { type: ShadingType.CLEAR, fill: '0F172A', color: 'auto' },
             width: { size: tableColWidths[idx], type: WidthType.DXA },
             margins: cellMargins,
+            verticalAlign: VerticalAlign.CENTER,
             children: [
               new Paragraph({
-                alignment: idx === 0 ? AlignmentType.LEFT : AlignmentType.RIGHT,
-                spacing: { before: 40, after: 40 },
-                children: [new TextRun({ text: head, bold: true, color: 'FFFFFF', size: 20 })],
+                alignment: AlignmentType.CENTER,
+                spacing: { before: 20, after: 20 },
+                children: [run(head, { bold: true, size: 19 })],
               }),
             ],
           }),
       ),
     }),
-    ...meta.missions.map(
-      (m) =>
-        new TableRow({
-          cantSplit: true,
-          children: [
-            new TableCell({
-              width: { size: tableColWidths[0], type: WidthType.DXA },
-              margins: cellMargins,
-              children: [
+    ...meta.missions.map((m) => {
+      const hasMonthly = Number(m.monthly) > 0;
+      const labelLines = String(m.label || '')
+        .split('\n')
+        .map((x) => x.trim())
+        .filter(Boolean);
+      return new TableRow({
+        cantSplit: true,
+        children: [
+          new TableCell({
+            width: { size: tableColWidths[0], type: WidthType.DXA },
+            margins: cellMargins,
+            verticalAlign: VerticalAlign.CENTER,
+            children: labelLines.map(
+              (line) =>
                 new Paragraph({
-                  spacing: { before: 40, after: 40 },
-                  children: [new TextRun({ text: m.label, size: 20 })],
+                  indent: { left: 200, hanging: 140 },
+                  spacing: { before: 20, after: 20 },
+                  children: [run(`- ${line.replace(/^[-•]\s*/, '')}`, { size: 19 })],
                 }),
-              ],
-            }),
-            new TableCell({
-              width: { size: tableColWidths[1], type: WidthType.DXA },
-              margins: cellMargins,
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.RIGHT,
-                  spacing: { before: 40, after: 40 },
-                  children: [
-                    new TextRun({
-                      text: Number(m.monthly) > 0 ? formatFcfa(Number(m.monthly)) : '',
-                      size: 20,
-                    }),
-                  ],
-                }),
-              ],
-            }),
-            new TableCell({
-              width: { size: tableColWidths[2], type: WidthType.DXA },
-              margins: cellMargins,
-              children: [
-                new Paragraph({
-                  alignment: AlignmentType.RIGHT,
-                  spacing: { before: 40, after: 40 },
-                  children: [new TextRun({ text: formatFcfa(Number(m.annual)), size: 20 })],
-                }),
-              ],
-            }),
-          ],
-        }),
-    ),
+            ),
+          }),
+          new TableCell({
+            width: { size: tableColWidths[1], type: WidthType.DXA },
+            margins: cellMargins,
+            verticalAlign: VerticalAlign.CENTER,
+            ...(hasMonthly
+              ? {}
+              : { shading: { type: ShadingType.CLEAR, fill: '7F7F7F', color: 'auto' } }),
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { before: 20, after: 20 },
+                children: [run(hasMonthly ? formatFcfa(Number(m.monthly)) : '', { size: 19 })],
+              }),
+            ],
+          }),
+          new TableCell({
+            width: { size: tableColWidths[2], type: WidthType.DXA },
+            margins: cellMargins,
+            verticalAlign: VerticalAlign.CENTER,
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                spacing: { before: 20, after: 20 },
+                children: [run(formatFcfa(Number(m.annual)), { size: 19 })],
+              }),
+            ],
+          }),
+        ],
+      });
+    }),
     new TableRow({
       cantSplit: true,
       children: [
         new TableCell({
           width: { size: tableColWidths[0], type: WidthType.DXA },
           margins: cellMargins,
-          shading: { type: ShadingType.CLEAR, fill: 'E0F2FE', color: 'auto' },
+          verticalAlign: VerticalAlign.CENTER,
           children: [
             new Paragraph({
-              spacing: { before: 50, after: 50 },
-              children: [new TextRun({ text: 'TOTAL', bold: true, size: 21 })],
+              alignment: AlignmentType.RIGHT,
+              spacing: { before: 30, after: 30 },
+              children: [run('TOTAL', { bold: true, size: 20 })],
             }),
           ],
         }),
         new TableCell({
           width: { size: tableColWidths[1], type: WidthType.DXA },
           margins: cellMargins,
-          shading: { type: ShadingType.CLEAR, fill: 'E0F2FE', color: 'auto' },
-          children: [new Paragraph({ children: [new TextRun({ text: '' })] })],
+          children: [new Paragraph({ children: [run('', { size: 20 })] })],
         }),
         new TableCell({
           width: { size: tableColWidths[2], type: WidthType.DXA },
           margins: cellMargins,
-          shading: { type: ShadingType.CLEAR, fill: 'E0F2FE', color: 'auto' },
+          verticalAlign: VerticalAlign.CENTER,
           children: [
             new Paragraph({
               alignment: AlignmentType.RIGHT,
-              spacing: { before: 50, after: 50 },
-              children: [
-                new TextRun({
-                  text: formatFcfa(meta.totalAnnual),
-                  bold: true,
-                  size: 21,
-                  color: meta.brandHex,
-                }),
-              ],
+              spacing: { before: 30, after: 30 },
+              children: [run(formatFcfa(meta.totalAnnual), { bold: true, size: 20 })],
             }),
           ],
         }),
@@ -474,13 +495,13 @@ export async function buildMissionLetterDocx(
     }),
   ];
 
-  // Cover Page — faithful to original (logo, Lettre de Mission N°, Pour :, Client, optional subtitle, Month Year)
-  const coverChildren: Paragraph[] = [];
+  // Cover Page — faithful to original (logo top-left, framed box with Lettre de Mission N° / Pour : / Client, Month Year bottom)
+  const coverChildren: Array<Paragraph | Table> = [];
   if (logoInfo && coverLogoDim) {
     coverChildren.push(
       new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 480, after: 420 },
+        alignment: AlignmentType.LEFT,
+        spacing: { before: 60, after: 1400 },
         children: [
           new ImageRun({
             data: logoInfo.buffer,
@@ -493,105 +514,122 @@ export async function buildMissionLetterDocx(
   } else {
     coverChildren.push(
       new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { before: 720, after: 360 },
-        children: [
-          new TextRun({
-            text: meta.cabinetName.toUpperCase(),
-            bold: true,
-            size: 32,
-            color: meta.brandHex,
-          }),
-        ],
+        alignment: AlignmentType.LEFT,
+        spacing: { before: 120, after: 1400 },
+        children: [run(meta.cabinetName.toUpperCase(), { bold: true, size: 28 })],
       }),
     );
   }
 
   coverChildren.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 420, after: 220 },
-      shading: { type: ShadingType.CLEAR, fill: meta.brandHex, color: 'auto' },
-      children: [
-        new TextRun({
-          text: `  Lettre de Mission N° ${letter.reference}  `,
-          bold: true,
-          color: 'FFFFFF',
-          size: 36,
+    new Table({
+      width: { size: 9600, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: [9600],
+      borders: {
+        top: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
+        bottom: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
+        left: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
+        right: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
+      },
+      rows: [
+        new TableRow({
+          cantSplit: true,
+          children: [
+            new TableCell({
+              width: { size: 9600, type: WidthType.DXA },
+              margins: { top: 260, bottom: 260, left: 260, right: 260 },
+              children: [
+                new Paragraph({
+                  spacing: { after: 140 },
+                  children: [run(`Lettre de Mission N° ${letter.reference}`, { bold: true, size: 28 })],
+                }),
+                new Paragraph({
+                  spacing: { after: 100 },
+                  children: [run('Pour :', { bold: true, size: 24 })],
+                }),
+                new Paragraph({
+                  spacing: { after: meta.clientSubtitle ? 80 : 0 },
+                  children: [run(meta.clientFull, { bold: true, size: 28 })],
+                }),
+                ...(meta.clientSubtitle
+                  ? [
+                      new Paragraph({
+                        children: [run(meta.clientSubtitle, { bold: true, size: 22 })],
+                      }),
+                    ]
+                  : []),
+              ],
+            }),
+          ],
         }),
       ],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 340, after: 100 },
-      children: [new TextRun({ text: 'Pour :', italics: true, size: 22, color: '64748B' })],
-    }),
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { after: 120 },
-      children: [
-        new TextRun({
-          text: meta.clientFull,
-          bold: true,
-          size: 34,
-          color: '0F172A',
-        }),
-      ],
-    }),
-  );
-
-  if (meta.clientSubtitle) {
-    coverChildren.push(
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        spacing: { after: 200 },
-        children: [
-          new TextRun({
-            text: meta.clientSubtitle,
-            italics: true,
-            size: 22,
-            color: '334155',
-          }),
-        ],
-      }),
-    );
-  }
-
-  coverChildren.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      spacing: { before: 1200 },
-      children: [
-        new TextRun({
-          text: meta.monthYear,
-          bold: true,
-          size: 24,
-          color: meta.brandHex,
-        }),
-      ],
+      spacing: { before: 1600 },
+      children: [run(meta.monthYear, { bold: true, size: 22 })],
     }),
     new Paragraph({ children: [new PageBreak()] }),
   );
 
-  const defaultHeaderChildren: Paragraph[] = [
-    new Paragraph({
-      alignment: AlignmentType.RIGHT,
-      children: [
-        ...(logoInfo && headerLogoDim
-          ? [
-              new ImageRun({
-                data: logoInfo.buffer,
-                type: logoInfo.type,
-                transformation: headerLogoDim,
-              }),
-              new TextRun({ text: '    ', size: 18 }),
-            ]
-          : []),
-        new TextRun({
-          text: `LETTRE DE MISSION N° ${letter.reference}`,
-          bold: true,
-          color: meta.brandHex,
-          size: 18,
+  const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const noBorders = {
+    top: noBorder,
+    bottom: noBorder,
+    left: noBorder,
+    right: noBorder,
+    insideHorizontal: noBorder,
+    insideVertical: noBorder,
+  };
+
+  const defaultHeaderChildren: Array<Paragraph | Table> = [
+    new Table({
+      width: { size: 9600, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: [4800, 4800],
+      borders: noBorders,
+      rows: [
+        new TableRow({
+          children: [
+            new TableCell({
+              width: { size: 4800, type: WidthType.DXA },
+              borders: noBorders,
+              verticalAlign: VerticalAlign.CENTER,
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.LEFT,
+                  children:
+                    logoInfo && headerLogoDim
+                      ? [
+                          new ImageRun({
+                            data: logoInfo.buffer,
+                            type: logoInfo.type,
+                            transformation: headerLogoDim,
+                          }),
+                        ]
+                      : [],
+                }),
+              ],
+            }),
+            new TableCell({
+              width: { size: 4800, type: WidthType.DXA },
+              borders: noBorders,
+              verticalAlign: VerticalAlign.CENTER,
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  children: [
+                    run(`LETTRE DE MISSION N° ${letter.reference}`, {
+                      bold: true,
+                      size: 18,
+                      color: '333333',
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
         }),
       ],
     }),
@@ -618,7 +656,7 @@ export async function buildMissionLetterDocx(
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                children: [new TextRun({ text: footerText, size: 16, color: '64748B' })],
+                children: [run(footerText, { size: 16, color: '444444' })],
               }),
             ],
           }),
@@ -627,10 +665,10 @@ export async function buildMissionLetterDocx(
               new Paragraph({
                 alignment: AlignmentType.RIGHT,
                 children: [
-                  new TextRun({ text: `${footerText}   |   Page `, size: 16, color: '64748B' }),
-                  new TextRun({ children: [PageNumber.CURRENT], size: 16, color: '64748B' }),
-                  new TextRun({ text: '/', size: 16, color: '64748B' }),
-                  new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, color: '64748B' }),
+                  run(`${footerText}   |   Page `, { size: 16, color: '444444' }),
+                  new TextRun({ children: [PageNumber.CURRENT], font: FONT_NAME, size: 16, color: '444444' }),
+                  run('/', { size: 16, color: '444444' }),
+                  new TextRun({ children: [PageNumber.TOTAL_PAGES], font: FONT_NAME, size: 16, color: '444444' }),
                 ],
               }),
             ],
@@ -639,58 +677,54 @@ export async function buildMissionLetterDocx(
         children: [
           ...coverChildren,
 
-          // Letter Body — exact structure of original document
+          // Page 2: Corps de la lettre
           new Paragraph({
             spacing: { after: 180 },
-            children: [new TextRun({ text: `Abidjan, le ${meta.formattedDate}`, size: 21 })],
+            children: [run(`Abidjan, le ${meta.formattedDate}`, { size: 22 })],
           }),
           new Paragraph({
-            spacing: { after: 60 },
-            children: [new TextRun({ text: 'À l’attention de :', bold: true, size: 21 })],
+            spacing: { after: 80 },
+            children: [run('À l’attention de :', { bold: true, size: 22 })],
           }),
           ...(meta.directorName
-            ? [
-                new Paragraph({
-                  children: [new TextRun({ text: meta.directorName, bold: true, size: 21 })],
-                }),
-              ]
+            ? [new Paragraph({ children: [run(meta.directorName, { bold: true, size: 22 })] })]
             : []),
-          new Paragraph({
-            children: [new TextRun({ text: meta.directorTitle, bold: true, size: 21 })],
-          }),
+          new Paragraph({ children: [run(meta.directorTitle, { bold: true, size: 22 })] }),
           new Paragraph({
             spacing: { after: 200 },
-            children: [new TextRun({ text: meta.clientFull, bold: true, size: 21 })],
+            children: [run(meta.clientFull, { bold: true, size: 22 })],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 160 },
             children: [
-              new TextRun({ text: 'Objet : ', bold: true, size: 21 }),
-              new TextRun({
-                text: 'Lettre de mission pour la mise en œuvre d’une mission de tenue comptable, d’établissement des déclarations fiscales et sociales et d’élaboration d’états financiers.',
-                italics: true,
-                size: 21,
-              }),
+              run('Objet', { bold: true, underline: true, size: 22 }),
+              run(' : ', { bold: true, size: 22 }),
+              run(
+                'Lettre de mission pour la mise en œuvre d’une mission de tenue comptable, d’établissement des déclarations fiscales et sociales et d’élaboration d’états financiers.',
+                { italics: true, size: 22 },
+              ),
             ],
           }),
           new Paragraph({
             spacing: { after: 120 },
-            children: [new TextRun({ text: 'Monsieur,', size: 21 })],
+            children: [run('Monsieur,', { size: 22 })],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 160 },
             children: [
-              new TextRun({
-                text: 'Vous avez bien voulu nous consulter en qualité de professionnel de l’expertise comptable et de la paie pour vous assister dans la gestion comptable, fiscale et sociale suivie de l’élaboration des états financiers de votre entreprise et nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier cette mission.',
-                size: 21,
-              }),
+              run(
+                'Vous avez bien voulu nous consulter en qualité de professionnel de l’expertise comptable et de la paie pour vous assister dans la gestion comptable, fiscale et sociale suivie de l’élaboration des états financiers de votre entreprise et nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier cette mission.',
+                { size: 22 },
+              ),
             ],
           }),
 
-          // I. VOTRE ENTREPRISE (only content provided, no extra invented lines)
+          // I. VOTRE ENTREPRISE
           ...(letter.activity_description || letter.client_address
             ? [
-                sectionBanner('VOTRE ENTREPRISE'),
+                sectionHeading('I', 'VOTRE ENTREPRISE'),
                 ...(letter.activity_description
                   ? String(letter.activity_description)
                       .split('\n')
@@ -698,20 +732,22 @@ export async function buildMissionLetterDocx(
                       .map(
                         (l: string) =>
                           new Paragraph({
+                            alignment: AlignmentType.JUSTIFIED,
                             spacing: { after: 100 },
-                            children: [new TextRun({ text: l.trim(), size: 21 })],
+                            children: [run(l.trim(), { size: 22 })],
                           }),
                       )
                   : []),
                 ...(letter.client_address
                   ? [
                       new Paragraph({
+                        alignment: AlignmentType.JUSTIFIED,
                         spacing: { after: 120 },
                         children: [
-                          new TextRun({
-                            text: `Le siège de ${meta.clientName} est basé à ${String(letter.client_address).trim()}.`,
-                            size: 21,
-                          }),
+                          run(
+                            `Le siège de ${meta.clientName} est basé à ${String(letter.client_address).trim()}.`,
+                            { bold: true, size: 22 },
+                          ),
                         ],
                       }),
                     ]
@@ -720,124 +756,120 @@ export async function buildMissionLetterDocx(
             : []),
 
           // II. PERIMETRES D'INTERVENTION
-          sectionBanner('NOTRE COMPRÉHENSION DE VOS ATTENTES ET LA DÉFINITION DES PÉRIMÈTRES D’INTERVENTION'),
+          sectionHeading('II', 'NOTRE COMPRÉHENSION DE VOS ATTENTES ET LA DÉFINITION DES PÉRIMÈTRES D’INTERVENTION'),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 120 },
             children: [
-              new TextRun({
-                text: 'Selon notre compréhension de vos attentes, nous vous prions de bien vouloir trouver dans ce qui suit notre offre technique et financière fixant les différents périmètres d’intervention et les modalités financières. Nous vous confirmons par ailleurs notre disponibilité à échanger avec vous sur les termes de la présente lettre de mission.',
-                size: 21,
-              }),
+              run(
+                'Selon notre compréhension de vos attentes, nous vous prions de bien vouloir trouver dans ce qui suit notre offre technique et financière fixant les différents périmètres d’intervention et les modalités financières. Nous vous confirmons par ailleurs notre disponibilité à échanger avec vous sur les termes de la présente lettre de mission.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 100 },
             children: [
-              new TextRun({
-                text: 'Notre périmètre d’intervention portant sur les travaux comptables, fiscaux et sociaux limités aux déclarations est décliné comme suit :',
-                size: 21,
-              }),
+              run(
+                'Notre périmètre d’intervention portant sur les travaux comptables, fiscaux et sociaux limités aux déclarations est décliné comme suit :',
+                { bold: true, size: 22 },
+              ),
             ],
           }),
           ...meta.missions.map(
             (m) =>
               new Paragraph({
-                bullet: { level: 0 },
+                alignment: AlignmentType.JUSTIFIED,
+                indent: { left: 540, hanging: 220 },
                 spacing: { after: 60 },
-                children: [new TextRun({ text: m.label, size: 21 })],
+                children: [
+                  run('- ', { size: 22 }),
+                  run(m.label, { size: 22, color: MODEL_BLUE }),
+                ],
               }),
           ),
+
+          // II.2. Spécificités sectorielles
           ...(letter.specificities
             ? [
+                subHeading('II.2', 'Spécificités sectorielles'),
                 new Paragraph({
-                  spacing: { before: 160, after: 80 },
+                  alignment: AlignmentType.JUSTIFIED,
+                  spacing: { after: 100 },
                   children: [
-                    new TextRun({
-                      text: 'Spécificités sectorielles',
-                      bold: true,
-                      size: 22,
-                      color: meta.brandHex,
-                    }),
+                    run(
+                      'Au regard de la spécificité de votre secteur d’activité, nous mettrons un accent particulier sur les aspects suivants :',
+                      { size: 22 },
+                    ),
                   ],
                 }),
-                new Paragraph({
-                  spacing: { after: 80 },
-                  children: [
-                    new TextRun({
-                      text: 'Au regard de la spécificité de votre secteur d’activité, nous mettrons un accent particulier sur les aspects suivants :',
-                      size: 20,
-                    }),
-                  ],
-                }),
-                ...buildDocxBulletList(String(letter.specificities)),
+                ...buildDocxDashList(String(letter.specificities), MODEL_BLUE),
               ]
             : []),
+
+          // II.3. Obligations de contrôle interne
           ...(letter.internal_controls
             ? [
+                subHeading('II.3', `Obligations de contrôle interne et responsabilité de ${meta.clientName}`),
                 new Paragraph({
-                  spacing: { before: 160, after: 80 },
+                  alignment: AlignmentType.JUSTIFIED,
+                  spacing: { after: 100 },
                   children: [
-                    new TextRun({
-                      text: `Obligations de contrôle interne et responsabilité de ${meta.clientName}`,
-                      bold: true,
-                      size: 22,
-                      color: meta.brandHex,
-                    }),
+                    run(
+                      `Face au risque fiscal élevé en Côte d’Ivoire et notamment dans le secteur, il est impératif que ${meta.clientName} s’assure de disposer des pièces justificatives suivantes :`,
+                      { size: 22 },
+                    ),
                   ],
                 }),
+                ...buildDocxDashList(String(letter.internal_controls), MODEL_BLUE),
                 new Paragraph({
-                  spacing: { after: 80 },
+                  alignment: AlignmentType.JUSTIFIED,
+                  spacing: { before: 80, after: 120 },
                   children: [
-                    new TextRun({
-                      text: `Face au risque fiscal élevé en Côte d’Ivoire et notamment dans le secteur, il est impératif que ${meta.clientName} s’assure de disposer des pièces justificatives suivantes :`,
-                      size: 20,
-                    }),
-                  ],
-                }),
-                ...buildDocxBulletList(String(letter.internal_controls)),
-                new Paragraph({
-                  spacing: { before: 60, after: 100 },
-                  children: [
-                    new TextRun({
-                      text: 'Le cabinet se décharge de toute réintégration fiscale si ces pièces font défaut ou ne sont pas conformes aux dispositions.',
-                      italics: true,
-                      size: 20,
-                    }),
+                    run(
+                      'Le cabinet se décharge de toute réintégration fiscale si ces pièces font défaut ou ne sont pas conformes aux dispositions.',
+                      { bold: true, size: 22, color: MODEL_BLUE },
+                    ),
                   ],
                 }),
               ]
             : []),
 
-          // III. CALENDRIER ET HONORAIRES
-          sectionBanner('CALENDRIER DE COLLABORATION ET HONORAIRES'),
+          // III. CALENDRIER DE COLLABORATION ET HONORAIRES
+          sectionHeading('III', 'CALENDRIER DE COLLABORATION ET HONORAIRES'),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
+            indent: { left: 540, hanging: 220 },
             spacing: { after: 100 },
             children: [
-              new TextRun({ text: 'Fréquence des livrables : ', bold: true, size: 20 }),
-              new TextRun({
-                text: `Date limite de remise des pièces par ${meta.clientName} avant le 5 de chaque mois pour la TVA due le 15 ou le 20 selon la classification DGI.`,
-                size: 20,
-              }),
+              run('- ', { size: 22 }),
+              run('Fréquence des livrables : ', { bold: true, size: 22, color: MODEL_BLUE }),
+              run(
+                `Date limite de remise des pièces par ${meta.clientName} avant le 5 de chaque mois pour la TVA due le 15 ou le 20 selon la classification DGI.`,
+                { size: 22, color: MODEL_BLUE },
+              ),
             ],
           }),
           new Paragraph({
-            spacing: { after: 100 },
+            alignment: AlignmentType.JUSTIFIED,
+            indent: { left: 540, hanging: 220 },
+            spacing: { after: 120 },
             children: [
-              new TextRun({ text: 'Modalités financières : ', bold: true, size: 20 }),
-              new TextRun({
-                text: 'Montant des honoraires mensuels, frais de dossier pour l’établissement du bilan et conditions de révision du contrat.',
-                size: 20,
-              }),
+              run('- ', { size: 22 }),
+              run('Modalités financières : ', { bold: true, size: 22, color: MODEL_BLUE }),
+              run(
+                'Montant des honoraires mensuels, frais de dossier pour l’établissement du bilan et conditions de révision du contrat.',
+                { size: 22, color: MODEL_BLUE },
+              ),
             ],
           }),
           new Paragraph({
-            spacing: { after: 140 },
+            spacing: { before: 120, after: 120 },
+            keepNext: true,
             children: [
-              new TextRun({
-                text: 'Nos honoraires pour l’ensemble des missions ci-dessus mentionnées :',
-                bold: true,
-                size: 20,
-              }),
+              run('III.1.  ', { size: 19 }),
+              run('Nos honoraires pour l’ensemble des missions ci-dessus mentionnées', { size: 22 }),
             ],
           }),
           new Table({
@@ -845,76 +877,65 @@ export async function buildMissionLetterDocx(
             layout: TableLayoutType.FIXED,
             columnWidths: tableColWidths,
             borders: {
-              top: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              bottom: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              left: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              right: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0' },
-              insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0' },
+              top: blackBorder,
+              bottom: blackBorder,
+              left: blackBorder,
+              right: blackBorder,
+              insideHorizontal: blackBorder,
+              insideVertical: blackBorder,
             },
             rows: missionRows,
           }),
           new Paragraph({
-            spacing: { before: 160, after: 160 },
-            children: [
-              new TextRun({
-                text: `Forfait annuel de ${meta.totalWords}.`,
-                bold: true,
-                size: 21,
-                color: '0F172A',
-              }),
-            ],
+            spacing: { before: 140, after: 160 },
+            children: [run(`Forfait annuel de ${meta.totalWords}. /`, { bold: true, size: 22 })],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 100 },
             children: [
-              new TextRun({
-                text: 'Nous vous prions de bien vouloir nous retourner un exemplaire du présent contrat revêtu de votre signature, accompagné de ses annexes paraphées.',
-                size: 20,
-              }),
+              run(
+                'Nous vous prions de bien vouloir nous retourner un exemplaire du présent contrat revêtu de votre signature, accompagné de ses annexes paraphées.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 100 },
             children: [
-              new TextRun({
-                text: 'Un calendrier de nos interventions, précisant nos intervenants, vous sera adressé dès l’acceptation par vos soins de cette mission ainsi qu’une liste des documents à mettre à notre disposition.',
-                size: 20,
-              }),
+              run(
+                'Un calendrier de nos interventions, précisant nos intervenants, vous sera adressé dès l’acceptation par vos soins de cette mission ainsi qu’une liste des documents à mettre à notre disposition.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 160 },
             children: [
-              new TextRun({
-                text: 'Vous remerciant de la confiance que vous nous témoignez, nous vous prions d’agréer, Monsieur, l’expression de nos sentiments distingués.',
-                size: 20,
-              }),
+              run(
+                'Vous remerciant de la confiance que vous nous témoignez, nous vous prions d’agréer, Monsieur, l’expression de nos sentiments distingués.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
             spacing: { before: 120, after: 200 },
             alignment: AlignmentType.RIGHT,
-            children: [
-              new TextRun({
-                text: meta.cabinetName.toUpperCase(),
-                bold: true,
-                size: 21,
-                color: meta.brandHex,
-              }),
-            ],
+            children: [run(meta.cabinetName.toUpperCase(), { bold: true, size: 22 })],
           }),
           new Paragraph({
             alignment: AlignmentType.RIGHT,
             spacing: { after: 40 },
-            children: [new TextRun({ text: '________________', size: 20, color: '94A3B8' })],
+            children: [run('________________', { size: 22 })],
           }),
           ...(meta.signatoryName
             ? [
                 new Paragraph({
                   alignment: AlignmentType.RIGHT,
-                  spacing: { after: 40 },
-                  children: [new TextRun({ text: meta.signatoryName, bold: true, size: 20 })],
+                  spacing: { after: 20 },
+                  children: [run(meta.signatoryName, { bold: true, size: 22 })],
                 }),
               ]
             : []),
@@ -922,10 +943,8 @@ export async function buildMissionLetterDocx(
             ? [
                 new Paragraph({
                   alignment: AlignmentType.RIGHT,
-                  spacing: { after: 40 },
-                  children: [
-                    new TextRun({ text: meta.signatoryTitle, italics: true, size: 19, color: '475569' }),
-                  ],
+                  spacing: { after: 20 },
+                  children: [run(meta.signatoryTitle, { size: 20 })],
                 }),
               ]
             : []),
@@ -934,70 +953,61 @@ export async function buildMissionLetterDocx(
                 new Paragraph({
                   alignment: AlignmentType.RIGHT,
                   spacing: { after: 100 },
-                  children: [new TextRun({ text: meta.signatoryRef, size: 18, color: '64748B' })],
+                  children: [run(meta.signatoryRef, { size: 19 })],
                 }),
               ]
             : []),
 
-          // CONDITIONS GÉNÉRALES on fresh page
+          // CONDITIONS GÉNÉRALES
           new Paragraph({ children: [new PageBreak()] }),
-          sectionBanner('CONDITIONS GÉNÉRALES'),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 200 },
+            children: [run('CONDITIONS GÉNÉRALES', { bold: true, size: 24 })],
+          }),
           ...meta.clauses.flatMap((clause) => [
             new Paragraph({
               spacing: { before: 120, after: 40 },
               keepNext: true,
-              children: [
-                new TextRun({
-                  text: clause.title,
-                  bold: true,
-                  size: 20,
-                  color: '0F172A',
-                }),
-              ],
+              children: [run(clause.title, { bold: true, size: 21 })],
             }),
             ...clause.paragraphs.map(
               (p) =>
                 new Paragraph({
+                  alignment: AlignmentType.JUSTIFIED,
                   spacing: { after: 70 },
-                  children: [new TextRun({ text: p, size: 19, color: '334155' })],
+                  children: [run(p, { size: 20 })],
                 }),
             ),
           ]),
 
           new Paragraph({
             spacing: { before: 220, after: 60 },
-            alignment: AlignmentType.CENTER,
             keepNext: true,
-            children: [
-              new TextRun({
-                text: 'En deux exemplaires originaux, dont un remis au client.',
-                size: 20,
-              }),
-            ],
+            children: [run('En deux exemplaires originaux, dont un remis au client.', { size: 20 })],
           }),
           new Paragraph({
-            spacing: { after: 120 },
+            spacing: { after: 80 },
             alignment: AlignmentType.CENTER,
             keepNext: true,
-            children: [
-              new TextRun({
-                text: `Bon pour accord — À Abidjan, le ${meta.formattedDate}`,
-                italics: true,
-                size: 20,
-              }),
-            ],
+            children: [run('Bon pour accord,', { italics: true, size: 20 })],
+          }),
+          new Paragraph({
+            spacing: { after: 140 },
+            keepNext: true,
+            children: [run(`À Abidjan, le ${meta.formattedDate}`, { size: 20 })],
           }),
           new Table({
             width: { size: 9600, type: WidthType.DXA },
             layout: TableLayoutType.FIXED,
             columnWidths: [4800, 4800],
             borders: {
-              top: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              bottom: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              left: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              right: { style: BorderStyle.SINGLE, size: 6, color: 'CBD5E1' },
-              insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
-              insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
+              top: { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' },
+              bottom: { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' },
+              left: { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' },
+              right: { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' },
+              insideHorizontal: { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' },
+              insideVertical: { style: BorderStyle.SINGLE, size: 4, color: 'BFBFBF' },
             },
             rows: [
               new TableRow({
@@ -1010,25 +1020,12 @@ export async function buildMissionLetterDocx(
                       new Paragraph({
                         alignment: AlignmentType.CENTER,
                         spacing: { before: 60, after: 40 },
-                        children: [
-                          new TextRun({
-                            text: meta.signatoryName || meta.cabinetName,
-                            bold: true,
-                            size: 20,
-                          }),
-                        ],
+                        children: [run(meta.signatoryName || meta.cabinetName, { bold: true, size: 20 })],
                       }),
                       new Paragraph({
                         alignment: AlignmentType.CENTER,
                         spacing: { after: 560 },
-                        children: [
-                          new TextRun({
-                            text: 'Le professionnel de l’expertise comptable',
-                            italics: true,
-                            size: 18,
-                            color: '64748B',
-                          }),
-                        ],
+                        children: [run('Le professionnel de l’expertise comptable', { size: 19 })],
                       }),
                     ],
                   }),
@@ -1041,19 +1038,19 @@ export async function buildMissionLetterDocx(
                             new Paragraph({
                               alignment: AlignmentType.CENTER,
                               spacing: { before: 60, after: 30 },
-                              children: [new TextRun({ text: meta.directorName, bold: true, size: 20 })],
+                              children: [run(meta.directorName, { bold: true, size: 20 })],
                             }),
                           ]
                         : []),
                       new Paragraph({
                         alignment: AlignmentType.CENTER,
                         spacing: { before: meta.directorName ? 0 : 60, after: 30 },
-                        children: [new TextRun({ text: meta.directorTitle, size: 19 })],
+                        children: [run(meta.directorTitle, { size: 19 })],
                       }),
                       new Paragraph({
                         alignment: AlignmentType.CENTER,
                         spacing: { after: 560 },
-                        children: [new TextRun({ text: meta.clientFull, bold: true, size: 19 })],
+                        children: [run(meta.clientFull, { bold: true, size: 19 })],
                       }),
                     ],
                   }),
@@ -1062,113 +1059,91 @@ export async function buildMissionLetterDocx(
             ],
           }),
 
-          // Synchronized Acceptance Letter on final page — exact wording of original
+          // LETTRE D'ACCEPTATION (dernière page)
           new Paragraph({ children: [new PageBreak()] }),
           new Paragraph({
             spacing: { after: 180 },
-            children: [new TextRun({ text: `Abidjan, le ${meta.formattedDate}`, size: 21 })],
+            children: [run(`Abidjan, le ${meta.formattedDate}`, { size: 22 })],
           }),
           new Paragraph({
-            spacing: { after: 60 },
-            children: [new TextRun({ text: 'À l’attention de :', bold: true, size: 21 })],
+            spacing: { after: 80 },
+            children: [run('À l’attention de :', { bold: true, size: 22 })],
           }),
           ...(meta.directorName
-            ? [
-                new Paragraph({
-                  children: [new TextRun({ text: meta.directorName, bold: true, size: 21 })],
-                }),
-              ]
+            ? [new Paragraph({ children: [run(meta.directorName, { bold: true, size: 22 })] })]
             : []),
-          new Paragraph({
-            children: [new TextRun({ text: meta.directorTitle, bold: true, size: 21 })],
-          }),
+          new Paragraph({ children: [run(meta.directorTitle, { bold: true, size: 22 })] }),
           new Paragraph({
             spacing: { after: 180 },
-            children: [new TextRun({ text: meta.clientFull, bold: true, size: 21 })],
+            children: [run(meta.clientFull, { bold: true, size: 22 })],
           }),
           new Paragraph({
             spacing: { after: 80 },
             children: [
-              new TextRun({ text: 'Références : ', bold: true, size: 20 }),
-              new TextRun({ text: meta.acceptanceRef, size: 20 }),
+              run('Références : ', { bold: true, size: 21 }),
+              run(meta.acceptanceRef, { size: 21 }),
             ],
           }),
           new Paragraph({
             spacing: { after: 180 },
             children: [
-              new TextRun({ text: 'Objet : ', bold: true, size: 21 }),
-              new TextRun({
-                text: 'Nomination du Professionnel de l’expertise comptable',
-                bold: true,
-                size: 21,
-              }),
+              run('Objet : ', { bold: true, size: 22 }),
+              run('Nomination du Professionnel de l’expertise comptable', { bold: true, size: 22 }),
             ],
           }),
           new Paragraph({
             spacing: { after: 120 },
-            children: [new TextRun({ text: 'Monsieur,', size: 21 })],
+            children: [run('Monsieur,', { size: 22 })],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 140 },
             children: [
-              new TextRun({
-                text: 'Nous avons le plaisir d’accepter la mission de tenue intégrale des comptes et de l’établissement des obligations fiscales et sociales liées de votre entreprise.',
-                size: 21,
-              }),
+              run(
+                'Nous avons le plaisir d’accepter la mission de tenue intégrale des comptes et de l’établissement des obligations fiscales et sociales liées de votre entreprise.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 140 },
             children: [
-              new TextRun({
-                text: 'Nous déclarons qu’il n’existe pas d’incompatibilité ou autres empêchements à l’exercice de cette fonction.',
-                size: 21,
-              }),
+              run(
+                'Nous déclarons qu’il n’existe pas d’incompatibilité ou autres empêchements à l’exercice de cette fonction.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
+            alignment: AlignmentType.JUSTIFIED,
             spacing: { after: 260 },
             children: [
-              new TextRun({
-                text: 'Nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier la mission d’accompagnement comptable et fiscal de votre entreprise.',
-                size: 21,
-              }),
+              run(
+                'Nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier la mission d’accompagnement comptable et fiscal de votre entreprise.',
+                { size: 22 },
+              ),
             ],
           }),
           new Paragraph({
             spacing: { before: 120, after: 220 },
-            children: [
-              new TextRun({
-                text: meta.cabinetName.toUpperCase(),
-                bold: true,
-                size: 22,
-                color: meta.brandHex,
-              }),
-            ],
+            children: [run(meta.cabinetName.toUpperCase(), { bold: true, size: 22 })],
           }),
           new Paragraph({
             spacing: { after: 40 },
-            children: [new TextRun({ text: '________________', size: 20, color: '94A3B8' })],
+            children: [run('________________', { size: 22 })],
           }),
           ...(meta.signatoryName
-            ? [
-                new Paragraph({
-                  children: [new TextRun({ text: meta.signatoryName, bold: true, size: 20 })],
-                }),
-              ]
+            ? [new Paragraph({ children: [run(meta.signatoryName, { bold: true, size: 22 })] })]
             : []),
           ...(meta.signatoryTitle
-            ? [
-                new Paragraph({
-                  children: [new TextRun({ text: meta.signatoryTitle, size: 19, color: '475569' })],
-                }),
-              ]
+            ? [new Paragraph({ children: [run(meta.signatoryTitle, { size: 20 })] })]
             : []),
           ...(meta.signatoryRef
             ? [
                 new Paragraph({
-                  spacing: { before: 40 },
-                  children: [new TextRun({ text: meta.signatoryRef, size: 18, color: '64748B' })],
+                  spacing: { before: 20 },
+                  children: [run(meta.signatoryRef, { size: 19 })],
                 }),
               ]
             : []),
@@ -1181,7 +1156,7 @@ export async function buildMissionLetterDocx(
 }
 
 /* =====================================================================
- * 2. EXPORT PDF DIRECT (.PDF) — FIDÈLE AU MODÈLE DE LETTRE DE MISSION
+ * 2. EXPORT PDF DIRECT (.PDF) — TIMES ROMAN, IDENTIQUE AU MODÈLE WORD
  * ===================================================================== */
 function pdfSafe(input: string | null | undefined): string {
   return String(input || '')
@@ -1201,15 +1176,13 @@ export async function buildMissionLetterPdf(
 ): Promise<Buffer> {
   const meta = getLetterMeta(letter);
   const logoInfo = getLogoInfo(logo);
-  const brandColor = `#${meta.brandHex}`;
-  const darkColor = '#0F172A';
-  const mutedColor = '#475569';
-  const borderColor = '#CBD5E1';
+  const black = '#000000';
+  const grayMuted = '#444444';
 
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
-      margins: { top: 64, bottom: 58, left: 50, right: 50 },
+      margins: { top: 64, bottom: 58, left: 56, right: 56 },
       bufferPages: true,
       info: {
         Title: pdfSafe(`Lettre de Mission N° ${letter.reference} - ${meta.clientFull}`),
@@ -1223,7 +1196,8 @@ export async function buildMissionLetterPdf(
     doc.on('error', reject);
 
     const pageWidth = doc.page.width;
-    const contentWidth = pageWidth - 100;
+    const leftX = 56;
+    const contentWidth = pageWidth - leftX * 2;
 
     const ensureSpace = (needed: number) => {
       if (doc.y + needed > doc.page.height - 68) {
@@ -1231,161 +1205,36 @@ export async function buildMissionLetterPdf(
       }
     };
 
-    const drawBanner = (title: string) => {
-      ensureSpace(44);
-      doc.moveDown(0.5);
-      const y = doc.y;
-      doc.save().rect(50, y, contentWidth, 24).fill(brandColor).restore();
+    const drawSectionHeading = (roman: string, title: string) => {
+      ensureSpace(36);
+      doc.moveDown(0.7);
       doc
-        .fillColor('#FFFFFF')
-        .font('Helvetica-Bold')
-        .fontSize(10)
-        .text(pdfSafe(title.toUpperCase()), 58, y + 7, { width: contentWidth - 16 });
-      doc.y = y + 32;
-      doc.fillColor(darkColor).font('Helvetica').fontSize(10);
+        .fillColor(black)
+        .font('Times-Bold')
+        .fontSize(11)
+        .text(pdfSafe(`${roman}.  ${title.toUpperCase()}`), leftX, doc.y, { width: contentWidth });
+      doc.moveDown(0.45);
+      doc.font('Times-Roman').fontSize(11);
     };
 
-    /* --- PAGE 1 : PAGE DE GARDE (STRICTEMENT FIDÈLE AU MODÈLE) --- */
-    doc.save().rect(0, 0, pageWidth, 12).fill(brandColor).restore();
-    doc.y = 84;
-    if (logoInfo) {
-      const dim = fitDimensions(logoInfo.width, logoInfo.height, 200, 84);
-      try {
-        doc.image(logoInfo.buffer, (pageWidth - dim.width) / 2, doc.y, {
-          width: dim.width,
-          height: dim.height,
-        });
-      } catch {
-        // ignore invalid image
-      }
-    } else {
+    const drawSubHeading = (code: string, title: string) => {
+      ensureSpace(32);
+      doc.moveDown(0.5);
       doc
-        .fillColor(brandColor)
-        .font('Helvetica-Bold')
-        .fontSize(20)
-        .text(pdfSafe(meta.cabinetName.toUpperCase()), 50, 120, {
-          width: contentWidth,
-          align: 'center',
-        });
-    }
+        .fillColor(black)
+        .font('Times-Roman')
+        .fontSize(9.5)
+        .text(pdfSafe(`${code}. `), leftX, doc.y, { continued: true, width: contentWidth })
+        .font('Times-Bold')
+        .fontSize(11)
+        .text(pdfSafe(title));
+      doc.moveDown(0.3);
+      doc.font('Times-Roman').fontSize(11);
+    };
 
-    const bandY = 300;
-    doc.save().rect(50, bandY, contentWidth, 54).fill(brandColor).restore();
-    doc
-      .fillColor('#FFFFFF')
-      .font('Helvetica-Bold')
-      .fontSize(18)
-      .text(pdfSafe(`Lettre de Mission N° ${letter.reference}`), 60, bandY + 18, {
-        width: contentWidth - 20,
-        align: 'center',
-      });
+    const modelBlue = `#${MODEL_BLUE}`;
 
-    doc.y = bandY + 90;
-    doc
-      .fillColor(mutedColor)
-      .font('Helvetica-Oblique')
-      .fontSize(11.5)
-      .text('Pour :', 50, doc.y, { width: contentWidth, align: 'center' });
-    doc
-      .moveDown(0.4)
-      .fillColor(darkColor)
-      .font('Helvetica-Bold')
-      .fontSize(20)
-      .text(pdfSafe(meta.clientFull), { width: contentWidth, align: 'center' });
-
-    if (meta.clientSubtitle) {
-      doc
-        .moveDown(0.5)
-        .fillColor('#334155')
-        .font('Helvetica-Oblique')
-        .fontSize(12)
-        .text(pdfSafe(meta.clientSubtitle), { width: contentWidth, align: 'center' });
-    }
-
-    doc
-      .fillColor(brandColor)
-      .font('Helvetica-Bold')
-      .fontSize(12)
-      .text(pdfSafe(meta.monthYear), 50, doc.page.height - 110, {
-        width: contentWidth,
-        align: 'center',
-      });
-    doc.save().rect(0, doc.page.height - 12, pageWidth, 12).fill(brandColor).restore();
-
-    /* --- PAGE 2+ : CORPS DE LA LETTRE --- */
-    doc.addPage();
-    doc
-      .fillColor(darkColor)
-      .font('Helvetica')
-      .fontSize(10)
-      .text(pdfSafe(`Abidjan, le ${meta.formattedDate}`), { align: 'right' });
-    doc.moveDown(0.7);
-    doc.fillColor(darkColor).font('Helvetica-Bold').fontSize(10).text("A l'attention de :");
-    if (meta.directorName) {
-      doc.font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.directorName));
-    }
-    doc.font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.directorTitle));
-    doc.font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.clientFull));
-
-    doc.moveDown(0.8);
-    doc
-      .fillColor(darkColor)
-      .font('Helvetica-Bold')
-      .fontSize(10)
-      .text('Objet : ', { continued: true })
-      .font('Helvetica-Oblique')
-      .text(
-        pdfSafe(
-          "Lettre de mission pour la mise en oeuvre d'une mission de tenue comptable, d'établissement des déclarations fiscales et sociales et d'élaboration d'états financiers.",
-        ),
-      );
-
-    doc.moveDown(0.7);
-    doc.font('Helvetica').fontSize(10).text('Monsieur,');
-    doc.moveDown(0.4);
-    doc.text(
-      pdfSafe(
-        "Vous avez bien voulu nous consulter en qualité de professionnel de l'expertise comptable et de la paie pour vous assister dans la gestion comptable, fiscale et sociale suivie de l'élaboration des états financiers de votre entreprise et nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier cette mission.",
-      ),
-      { align: 'justify', lineGap: 2 },
-    );
-
-    if (letter.activity_description || letter.client_address) {
-      drawBanner('VOTRE ENTREPRISE');
-      if (letter.activity_description) {
-        for (const line of String(letter.activity_description).split('\n').filter((l) => l.trim())) {
-          ensureSpace(18);
-          doc.text(pdfSafe(line.trim()), { align: 'justify', lineGap: 2 });
-          doc.moveDown(0.3);
-        }
-      }
-      if (letter.client_address) {
-        doc.text(
-          pdfSafe(`Le siège de ${meta.clientName} est basé à ${String(letter.client_address).trim()}.`),
-        );
-      }
-    }
-
-    drawBanner("NOTRE COMPRÉHENSION DE VOS ATTENTES ET LA DÉFINITION DES PÉRIMÈTRES D'INTERVENTION");
-    doc.text(
-      pdfSafe(
-        "Selon notre compréhension de vos attentes, nous vous prions de bien vouloir trouver dans ce qui suit notre offre technique et financière fixant les différents périmètres d'intervention et les modalités financières. Nous vous confirmons par ailleurs notre disponibilité à échanger avec vous sur les termes de la présente lettre de mission.",
-      ),
-      { align: 'justify', lineGap: 2 },
-    );
-    doc.moveDown(0.4);
-    doc.text(
-      pdfSafe(
-        "Notre périmètre d'intervention portant sur les travaux comptables, fiscaux et sociaux limités aux déclarations est décliné comme suit :",
-      ),
-    );
-    doc.moveDown(0.3);
-    for (const m of meta.missions) {
-      ensureSpace(18);
-      doc.text(pdfSafe(`  -  ${m.label}`), { indent: 8, lineGap: 2 });
-    }
-
-    const drawPdfBulletList = (rawText: string) => {
+    const drawDashList = (rawText: string, textColor = black) => {
       const items = String(rawText || '')
         .split('\n')
         .map((l) => l.trim())
@@ -1394,317 +1243,438 @@ export async function buildMissionLetterPdf(
         const { lead, rest } = parseBulletItem(raw);
         ensureSpace(24);
         const startY = doc.y;
-        doc.save().circle(60, startY + 5, 1.8).fill(darkColor).restore();
-        doc.fillColor(darkColor).fontSize(9.8);
+        doc.fillColor(black).font('Times-Roman').fontSize(11);
+        doc.text('-', leftX + 20, startY, { width: 12 });
+        doc.fillColor(textColor);
         if (lead) {
           doc
-            .font('Helvetica-Bold')
-            .text(pdfSafe(`${lead} : `), 70, startY, {
-              width: contentWidth - 20,
+            .font('Times-Bold')
+            .text(pdfSafe(`${lead} : `), leftX + 32, startY, {
+              width: contentWidth - 32,
               align: 'justify',
               lineGap: 2,
               continued: true,
             })
-            .font('Helvetica')
+            .font('Times-Roman')
             .text(pdfSafe(rest), { align: 'justify', lineGap: 2 });
         } else {
-          doc.font('Helvetica').text(pdfSafe(rest), 70, startY, {
-            width: contentWidth - 20,
+          doc.font('Times-Roman').text(pdfSafe(rest), leftX + 32, startY, {
+            width: contentWidth - 32,
             align: 'justify',
             lineGap: 2,
           });
         }
-        doc.x = 50;
-        doc.moveDown(0.3);
+        doc.fillColor(black);
+        doc.x = leftX;
+        doc.moveDown(0.35);
       }
     };
 
+    /* --- PAGE 1 : PAGE DE GARDE (LOGO EN HAUT À GAUCHE + ENCADRÉ FIDÈLE AU MODÈLE) --- */
+    if (logoInfo) {
+      const dim = fitDimensions(logoInfo.width, logoInfo.height, 190, 84);
+      try {
+        doc.image(logoInfo.buffer, leftX, 46, {
+          width: dim.width,
+          height: dim.height,
+        });
+      } catch {
+        // ignore invalid image
+      }
+    } else {
+      doc
+        .fillColor(black)
+        .font('Times-Bold')
+        .fontSize(16)
+        .text(pdfSafe(meta.cabinetName.toUpperCase()), leftX, 54, {
+          width: contentWidth,
+          align: 'left',
+        });
+    }
+
+    const boxTop = 260;
+    const boxPad = 18;
+    const boxHeight = meta.clientSubtitle ? 128 : 104;
+    doc
+      .save()
+      .rect(leftX, boxTop, contentWidth, boxHeight)
+      .strokeColor('#BFBFBF')
+      .lineWidth(0.9)
+      .stroke()
+      .restore();
+
+    doc
+      .fillColor(black)
+      .font('Times-Bold')
+      .fontSize(15)
+      .text(pdfSafe(`Lettre de Mission N° ${letter.reference}`), leftX + boxPad, boxTop + boxPad, {
+        width: contentWidth - boxPad * 2,
+      });
+    doc
+      .moveDown(0.5)
+      .font('Times-Bold')
+      .fontSize(12.5)
+      .text('Pour :', leftX + boxPad, doc.y, { width: contentWidth - boxPad * 2 });
+    doc
+      .moveDown(0.35)
+      .font('Times-Bold')
+      .fontSize(14.5)
+      .text(pdfSafe(meta.clientFull), leftX + boxPad, doc.y, { width: contentWidth - boxPad * 2 });
+    if (meta.clientSubtitle) {
+      doc
+        .moveDown(0.3)
+        .font('Times-Bold')
+        .fontSize(11.5)
+        .text(pdfSafe(meta.clientSubtitle), leftX + boxPad, doc.y, {
+          width: contentWidth - boxPad * 2,
+        });
+    }
+
+    doc
+      .fillColor(black)
+      .font('Times-Bold')
+      .fontSize(12)
+      .text(pdfSafe(meta.monthYear), leftX, doc.page.height - 110, {
+        width: contentWidth,
+        align: 'center',
+      });
+
+    /* --- PAGE 2+ : CORPS DE LA LETTRE --- */
+    doc.addPage();
+    doc
+      .fillColor(black)
+      .font('Times-Roman')
+      .fontSize(11)
+      .text(pdfSafe(`Abidjan, le ${meta.formattedDate}`), leftX, doc.y, { width: contentWidth });
+    doc.moveDown(0.8);
+    doc.font('Times-Bold').text("A l'attention de :");
+    doc.moveDown(0.25);
+    if (meta.directorName) doc.font('Times-Bold').text(pdfSafe(meta.directorName));
+    doc.font('Times-Bold').text(pdfSafe(meta.directorTitle));
+    doc.font('Times-Bold').text(pdfSafe(meta.clientFull));
+
+    doc.moveDown(0.9);
+    doc
+      .font('Times-Bold')
+      .text('Objet : ', { continued: true })
+      .font('Times-Italic')
+      .text(
+        pdfSafe(
+          "Lettre de mission pour la mise en oeuvre d'une mission de tenue comptable, d'établissement des déclarations fiscales et sociales et d'élaboration d'états financiers.",
+        ),
+        { align: 'justify' },
+      );
+
+    doc.moveDown(0.8);
+    doc.font('Times-Roman').text('Monsieur,');
+    doc.moveDown(0.45);
+    doc.text(
+      pdfSafe(
+        "Vous avez bien voulu nous consulter en qualité de professionnel de l'expertise comptable et de la paie pour vous assister dans la gestion comptable, fiscale et sociale suivie de l'élaboration des états financiers de votre entreprise et nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier cette mission.",
+      ),
+      { align: 'justify', lineGap: 2 },
+    );
+
+    if (letter.activity_description || letter.client_address) {
+      drawSectionHeading('I', 'VOTRE ENTREPRISE');
+      if (letter.activity_description) {
+        for (const line of String(letter.activity_description).split('\n').filter((l) => l.trim())) {
+          ensureSpace(18);
+          doc.text(pdfSafe(line.trim()), leftX, doc.y, {
+            width: contentWidth,
+            align: 'justify',
+            lineGap: 2,
+          });
+          doc.moveDown(0.35);
+        }
+      }
+      if (letter.client_address) {
+        doc
+          .font('Times-Bold')
+          .text(
+            pdfSafe(`Le siège de ${meta.clientName} est basé à ${String(letter.client_address).trim()}.`),
+            leftX,
+            doc.y,
+            { width: contentWidth },
+          )
+          .font('Times-Roman');
+      }
+    }
+
+    drawSectionHeading('II', "NOTRE COMPRÉHENSION DE VOS ATTENTES ET LA DÉFINITION DES PÉRIMÈTRES D'INTERVENTION");
+    doc.text(
+      pdfSafe(
+        "Selon notre compréhension de vos attentes, nous vous prions de bien vouloir trouver dans ce qui suit notre offre technique et financière fixant les différents périmètres d'intervention et les modalités financières. Nous vous confirmons par ailleurs notre disponibilité à échanger avec vous sur les termes de la présente lettre de mission.",
+      ),
+      leftX,
+      doc.y,
+      { width: contentWidth, align: 'justify', lineGap: 2 },
+    );
+    doc.moveDown(0.45);
+    doc
+      .font('Times-Bold')
+      .text(
+        pdfSafe(
+          "Notre périmètre d'intervention portant sur les travaux comptables, fiscaux et sociaux limités aux déclarations est décliné comme suit :",
+        ),
+        leftX,
+        doc.y,
+        { width: contentWidth, align: 'justify' },
+      )
+      .font('Times-Roman');
+    doc.moveDown(0.35);
+    drawDashList(meta.missions.map((m) => m.label).join('\n'), modelBlue);
+
     if (letter.specificities) {
-      ensureSpace(44);
-      doc
-        .moveDown(0.6)
-        .fillColor(brandColor)
-        .font('Helvetica-Bold')
-        .fontSize(10.5)
-        .text('Spécificités sectorielles', 50, doc.y, { width: contentWidth });
-      doc
-        .moveDown(0.25)
-        .fillColor(darkColor)
-        .font('Helvetica')
-        .fontSize(9.8)
-        .text(
-          pdfSafe(
-            "Au regard de la spécificité de votre secteur d'activité, nous mettrons un accent particulier sur les aspects suivants :",
-          ),
-          50,
-          doc.y,
-          { width: contentWidth },
-        );
-      doc.moveDown(0.3);
-      drawPdfBulletList(String(letter.specificities));
+      drawSubHeading('II.2', 'Spécificités sectorielles');
+      doc.text(
+        pdfSafe(
+          "Au regard de la spécificité de votre secteur d'activité, nous mettrons un accent particulier sur les aspects suivants :",
+        ),
+        leftX,
+        doc.y,
+        { width: contentWidth, align: 'justify' },
+      );
+      doc.moveDown(0.35);
+      drawDashList(String(letter.specificities), modelBlue);
     }
 
     if (letter.internal_controls) {
-      ensureSpace(44);
-      doc
-        .moveDown(0.5)
-        .fillColor(brandColor)
-        .font('Helvetica-Bold')
-        .fontSize(10.5)
-        .text(pdfSafe(`Obligations de contrôle interne et responsabilité de ${meta.clientName}`), 50, doc.y, {
-          width: contentWidth,
-        });
-      doc
-        .moveDown(0.25)
-        .fillColor(darkColor)
-        .font('Helvetica')
-        .fontSize(9.8)
-        .text(
-          pdfSafe(
-            `Face au risque fiscal élevé en Côte d'Ivoire et notamment dans le secteur, il est impératif que ${meta.clientName} s'assure de disposer des pièces justificatives suivantes :`,
-          ),
-          50,
-          doc.y,
-          { width: contentWidth },
-        );
-      doc.moveDown(0.3);
-      drawPdfBulletList(String(letter.internal_controls));
+      drawSubHeading('II.3', `Obligations de contrôle interne et responsabilité de ${meta.clientName}`);
+      doc.text(
+        pdfSafe(
+          `Face au risque fiscal élevé en Côte d'Ivoire et notamment dans le secteur, il est impératif que ${meta.clientName} s'assure de disposer des pièces justificatives suivantes :`,
+        ),
+        leftX,
+        doc.y,
+        { width: contentWidth, align: 'justify' },
+      );
+      doc.moveDown(0.35);
+      drawDashList(String(letter.internal_controls), modelBlue);
       doc
         .moveDown(0.2)
-        .font('Helvetica-Oblique')
-        .fontSize(9.5)
+        .fillColor(modelBlue)
+        .font('Times-Bold')
         .text(
           pdfSafe(
             'Le cabinet se décharge de toute réintégration fiscale si ces pièces font défaut ou ne sont pas conformes aux dispositions.',
           ),
-          50,
+          leftX,
           doc.y,
-          { width: contentWidth },
-        );
+          { width: contentWidth, align: 'justify' },
+        )
+        .fillColor(black)
+        .font('Times-Roman');
     }
 
-    drawBanner('CALENDRIER DE COLLABORATION ET HONORAIRES');
+    drawSectionHeading('III', 'CALENDRIER DE COLLABORATION ET HONORAIRES');
+    drawDashList(
+      `Fréquence des livrables : Date limite de remise des pièces par ${meta.clientName} avant le 5 de chaque mois pour la TVA due le 15 ou le 20 selon la classification DGI.\nModalités financières : Montant des honoraires mensuels, frais de dossier pour l'établissement du bilan et conditions de révision du contrat.`,
+      modelBlue,
+    );
+
+    ensureSpace(34);
+    doc.moveDown(0.3);
     doc
-      .font('Helvetica-Bold')
-      .fontSize(9.8)
-      .text('Fréquence des livrables : ', { continued: true })
-      .font('Helvetica')
-      .text(
-        pdfSafe(
-          `Date limite de remise des pièces par ${meta.clientName} avant le 5 de chaque mois pour la TVA due le 15 ou le 20 selon la classification DGI.`,
-        ),
-      );
-    doc.moveDown(0.35);
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(9.8)
-      .text('Modalités financières : ', { continued: true })
-      .font('Helvetica')
-      .text(
-        pdfSafe(
-          "Montant des honoraires mensuels, frais de dossier pour l'établissement du bilan et conditions de révision du contrat.",
-        ),
-      );
-    doc.moveDown(0.45);
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(9.8)
-      .text(pdfSafe("Nos honoraires pour l'ensemble des missions ci-dessus mentionnées :"));
+      .fillColor(black)
+      .font('Times-Roman')
+      .fontSize(9.5)
+      .text('III.1.  ', leftX, doc.y, { continued: true, width: contentWidth })
+      .fontSize(11)
+      .text(pdfSafe("Nos honoraires pour l'ensemble des missions ci-dessus mentionnées"));
     doc.moveDown(0.45);
 
-    // Table Honoraires
-    const col1W = Math.round(contentWidth * 0.58);
-    const col2W = Math.round(contentWidth * 0.21);
+    // Table Honoraires — IDENTIQUE au modèle (bordures noires, fond blanc, Mensuel grisé si 0, TOTAL droite)
+    const col1W = Math.round(contentWidth * 0.68);
+    const col2W = Math.round(contentWidth * 0.16);
     const col3W = contentWidth - col1W - col2W;
 
+    const drawCellBorders = (x: number, y: number, w: number, h: number, fill?: string) => {
+      if (fill) doc.save().rect(x, y, w, h).fill(fill).restore();
+      doc.save().rect(x, y, w, h).strokeColor(black).lineWidth(0.75).stroke().restore();
+    };
+
     const drawTableHeader = () => {
-      ensureSpace(26);
+      ensureSpace(24);
       const y = doc.y;
-      doc.save().rect(50, y, contentWidth, 22).fill(darkColor).restore();
-      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(9.5);
-      doc.text('Rubriques', 56, y + 6, { width: col1W - 10 });
-      doc.text('Mensuel', 50 + col1W, y + 6, { width: col2W - 6, align: 'right' });
-      doc.text('Annuel', 50 + col1W + col2W, y + 6, { width: col3W - 6, align: 'right' });
-      doc.y = y + 22;
+      drawCellBorders(leftX, y, col1W, 20);
+      drawCellBorders(leftX + col1W, y, col2W, 20);
+      drawCellBorders(leftX + col1W + col2W, y, col3W, 20);
+      doc.fillColor(black).font('Times-Bold').fontSize(9.5);
+      doc.text('Rubriques', leftX + 4, y + 5, { width: col1W - 8, align: 'center' });
+      doc.text('Mensuel', leftX + col1W + 4, y + 5, { width: col2W - 8, align: 'center' });
+      doc.text('Annuel', leftX + col1W + col2W + 4, y + 5, { width: col3W - 8, align: 'center' });
+      doc.y = y + 20;
     };
 
     drawTableHeader();
     for (const m of meta.missions) {
-      const label = pdfSafe(m.label);
+      const hasMonthly = Number(m.monthly) > 0;
+      const label = pdfSafe(`- ${String(m.label || '').replace(/^[-•]\s*/, '')}`);
+      doc.font('Times-Roman').fontSize(9.5);
       const rowHeight = Math.max(
         22,
-        doc.heightOfString(label, { width: col1W - 12, fontSize: 9.5 }) + 12,
+        doc.heightOfString(label, { width: col1W - 14 }) + 12,
       );
       if (doc.y + rowHeight > doc.page.height - 68) {
         doc.addPage();
         drawTableHeader();
       }
       const y = doc.y;
-      doc
-        .save()
-        .rect(50, y, contentWidth, rowHeight)
-        .strokeColor(borderColor)
-        .lineWidth(0.5)
-        .stroke()
-        .restore();
-      doc.fillColor(darkColor).font('Helvetica').fontSize(9.5);
-      doc.text(label, 56, y + 6, { width: col1W - 12 });
-      doc.text(Number(m.monthly) > 0 ? formatFcfa(Number(m.monthly)) : '', 50 + col1W, y + 6, {
-        width: col2W - 6,
-        align: 'right',
-      });
-      doc.text(formatFcfa(Number(m.annual)), 50 + col1W + col2W, y + 6, {
-        width: col3W - 6,
+      drawCellBorders(leftX, y, col1W, rowHeight);
+      drawCellBorders(leftX + col1W, y, col2W, rowHeight, hasMonthly ? undefined : '#7F7F7F');
+      drawCellBorders(leftX + col1W + col2W, y, col3W, rowHeight);
+
+      const midY = y + Math.max(5, Math.round((rowHeight - 10) / 2));
+      doc.fillColor(black).font('Times-Roman').fontSize(9.5);
+      doc.text(label, leftX + 7, y + 6, { width: col1W - 14 });
+      if (hasMonthly) {
+        doc.text(formatFcfa(Number(m.monthly)), leftX + col1W + 4, midY, {
+          width: col2W - 8,
+          align: 'center',
+        });
+      }
+      doc.text(formatFcfa(Number(m.annual)), leftX + col1W + col2W + 4, midY, {
+        width: col3W - 8,
         align: 'right',
       });
       doc.y = y + rowHeight;
     }
 
-    ensureSpace(28);
+    // TOTAL row
+    ensureSpace(26);
     const totalY = doc.y;
-    doc.save().rect(50, totalY, contentWidth, 24).fill('#E0F2FE').restore();
-    doc
-      .save()
-      .rect(50, totalY, contentWidth, 24)
-      .strokeColor(borderColor)
-      .lineWidth(0.6)
-      .stroke()
-      .restore();
-    doc.fillColor(darkColor).font('Helvetica-Bold').fontSize(10);
-    doc.text('TOTAL', 56, totalY + 7, { width: col1W });
-    doc
-      .fillColor(brandColor)
-      .text(formatFcfa(meta.totalAnnual), 50 + col1W + col2W - 20, totalY + 7, {
-        width: col3W + 14,
-        align: 'right',
-      });
-    doc.y = totalY + 32;
+    drawCellBorders(leftX, totalY, col1W, 22);
+    drawCellBorders(leftX + col1W, totalY, col2W, 22);
+    drawCellBorders(leftX + col1W + col2W, totalY, col3W, 22);
+    doc.fillColor(black).font('Times-Bold').fontSize(10);
+    doc.text('TOTAL', leftX + 6, totalY + 6, { width: col1W - 12, align: 'right' });
+    doc.text(formatFcfa(meta.totalAnnual), leftX + col1W + col2W + 4, totalY + 6, {
+      width: col3W - 8,
+      align: 'right',
+    });
+    doc.y = totalY + 30;
 
     doc
-      .fillColor(darkColor)
-      .font('Helvetica-Bold')
-      .fontSize(10)
-      .text(pdfSafe(`Forfait annuel de ${meta.totalWords}.`), 50, doc.y, {
+      .fillColor(black)
+      .font('Times-Bold')
+      .fontSize(11)
+      .text(pdfSafe(`Forfait annuel de ${meta.totalWords}. /`), leftX, doc.y, {
         width: contentWidth,
       });
-    doc.moveDown(0.5);
+    doc.moveDown(0.6);
     doc
-      .font('Helvetica')
-      .fontSize(9.6)
+      .font('Times-Roman')
+      .fontSize(10.5)
       .text(
         pdfSafe(
           'Nous vous prions de bien vouloir nous retourner un exemplaire du présent contrat revêtu de votre signature, accompagné de ses annexes paraphées.',
         ),
-        { align: 'justify', lineGap: 2 },
+        leftX,
+        doc.y,
+        { width: contentWidth, align: 'justify', lineGap: 2 },
       );
     doc.moveDown(0.35);
     doc.text(
       pdfSafe(
         "Un calendrier de nos interventions, précisant nos intervenants, vous sera adressé dès l'acceptation par vos soins de cette mission ainsi qu'une liste des documents à mettre à notre disposition.",
       ),
-      { align: 'justify', lineGap: 2 },
+      leftX,
+      doc.y,
+      { width: contentWidth, align: 'justify', lineGap: 2 },
     );
     doc.moveDown(0.35);
     doc.text(
       pdfSafe(
         "Vous remerciant de la confiance que vous nous témoignez, nous vous prions d'agréer, Monsieur, l'expression de nos sentiments distingués.",
       ),
-      { align: 'justify', lineGap: 2 },
+      leftX,
+      doc.y,
+      { width: contentWidth, align: 'justify', lineGap: 2 },
     );
 
-    ensureSpace(85);
-    doc.moveDown(0.9);
-    doc
-      .fillColor(brandColor)
-      .font('Helvetica-Bold')
-      .fontSize(10.5)
-      .text(pdfSafe(meta.cabinetName.toUpperCase()), { align: 'right' });
-    doc.moveDown(1.1);
-    doc.fillColor('#94A3B8').font('Helvetica').fontSize(9.5).text('________________', { align: 'right' });
+    ensureSpace(88);
+    doc.moveDown(1);
+    doc.font('Times-Bold').fontSize(11).text(pdfSafe(meta.cabinetName.toUpperCase()), { align: 'right' });
+    doc.moveDown(1.2);
+    doc.font('Times-Roman').fontSize(10.5).text('________________', { align: 'right' });
     if (meta.signatoryName) {
-      doc
-        .fillColor(darkColor)
-        .font('Helvetica-Bold')
-        .fontSize(10)
-        .text(pdfSafe(meta.signatoryName), { align: 'right' });
+      doc.font('Times-Bold').fontSize(11).text(pdfSafe(meta.signatoryName), { align: 'right' });
     }
     if (meta.signatoryTitle) {
-      doc
-        .fillColor(mutedColor)
-        .font('Helvetica-Oblique')
-        .fontSize(9.3)
-        .text(pdfSafe(meta.signatoryTitle), { align: 'right' });
+      doc.font('Times-Roman').fontSize(10).text(pdfSafe(meta.signatoryTitle), { align: 'right' });
     }
     if (meta.signatoryRef) {
-      doc
-        .fillColor(mutedColor)
-        .font('Helvetica')
-        .fontSize(8.8)
-        .text(pdfSafe(meta.signatoryRef), { align: 'right' });
+      doc.font('Times-Roman').fontSize(9.5).text(pdfSafe(meta.signatoryRef), { align: 'right' });
     }
 
-    /* --- CONDITIONS GÉNÉRALES (FRESH PAGE) --- */
+    /* --- CONDITIONS GÉNÉRALES --- */
     doc.addPage();
-    drawBanner('CONDITIONS GÉNÉRALES');
+    doc
+      .fillColor(black)
+      .font('Times-Bold')
+      .fontSize(12)
+      .text('CONDITIONS GÉNÉRALES', leftX, doc.y, { width: contentWidth, align: 'center' });
+    doc.moveDown(0.8);
+
     for (const clause of meta.clauses) {
-      ensureSpace(46);
+      ensureSpace(44);
       doc
-        .fillColor(darkColor)
-        .font('Helvetica-Bold')
-        .fontSize(9.8)
-        .text(pdfSafe(clause.title), 50, doc.y, { width: contentWidth });
+        .fillColor(black)
+        .font('Times-Bold')
+        .fontSize(10.5)
+        .text(pdfSafe(clause.title), leftX, doc.y, { width: contentWidth });
       doc.moveDown(0.15);
-      doc.fillColor('#334155').font('Helvetica').fontSize(9.2);
+      doc.font('Times-Roman').fontSize(10);
       for (const p of clause.paragraphs) {
         ensureSpace(22);
-        doc.text(pdfSafe(p), 50, doc.y, { width: contentWidth, align: 'justify', lineGap: 1.5 });
-        doc.moveDown(0.2);
+        doc.text(pdfSafe(p), leftX, doc.y, { width: contentWidth, align: 'justify', lineGap: 1.5 });
+        doc.moveDown(0.25);
       }
       doc.moveDown(0.25);
     }
 
-    ensureSpace(135);
-    doc.moveDown(0.5);
+    ensureSpace(145);
+    doc.moveDown(0.6);
     doc
-      .fillColor(darkColor)
-      .font('Helvetica')
-      .fontSize(9.5)
-      .text('En deux exemplaires originaux, dont un remis au client.', 50, doc.y, {
+      .fillColor(black)
+      .font('Times-Roman')
+      .fontSize(10)
+      .text('En deux exemplaires originaux, dont un remis au client.', leftX, doc.y, {
         width: contentWidth,
-        align: 'center',
       });
     doc
-      .moveDown(0.25)
-      .font('Helvetica-Oblique')
-      .text(pdfSafe(`Bon pour accord - A Abidjan, le ${meta.formattedDate}`), 50, doc.y, {
-        width: contentWidth,
-        align: 'center',
-      });
+      .moveDown(0.3)
+      .font('Times-Italic')
+      .text('Bon pour accord,', leftX, doc.y, { width: contentWidth, align: 'center' });
+    doc
+      .moveDown(0.3)
+      .font('Times-Roman')
+      .text(pdfSafe(`A Abidjan, le ${meta.formattedDate}`), leftX, doc.y, { width: contentWidth });
     doc.moveDown(0.6);
 
     const sigY = doc.y;
     const halfW = contentWidth / 2;
     doc
       .save()
-      .rect(50, sigY, halfW, 86)
-      .rect(50 + halfW, sigY, halfW, 86)
-      .strokeColor(borderColor)
+      .rect(leftX, sigY, halfW, 86)
+      .rect(leftX + halfW, sigY, halfW, 86)
+      .strokeColor('#BFBFBF')
       .lineWidth(0.7)
       .stroke()
       .restore();
     doc
-      .fillColor(darkColor)
-      .font('Helvetica-Bold')
-      .fontSize(9.8)
-      .text(pdfSafe(meta.signatoryName || meta.cabinetName), 56, sigY + 12, {
+      .fillColor(black)
+      .font('Times-Bold')
+      .fontSize(10)
+      .text(pdfSafe(meta.signatoryName || meta.cabinetName), leftX + 6, sigY + 12, {
         width: halfW - 12,
         align: 'center',
       });
     doc
-      .fillColor(mutedColor)
-      .font('Helvetica-Oblique')
-      .fontSize(8.8)
-      .text("Le professionnel de l'expertise comptable", 56, sigY + 28, {
+      .font('Times-Roman')
+      .fontSize(9.5)
+      .text("Le professionnel de l'expertise comptable", leftX + 6, sigY + 28, {
         width: halfW - 12,
         align: 'center',
       });
@@ -1712,103 +1682,92 @@ export async function buildMissionLetterPdf(
     let rightY = sigY + 12;
     if (meta.directorName) {
       doc
-        .fillColor(darkColor)
-        .font('Helvetica-Bold')
-        .fontSize(9.8)
-        .text(pdfSafe(meta.directorName), 56 + halfW, rightY, {
+        .font('Times-Bold')
+        .fontSize(10)
+        .text(pdfSafe(meta.directorName), leftX + halfW + 6, rightY, {
           width: halfW - 12,
           align: 'center',
         });
       rightY += 15;
     }
     doc
-      .fillColor(darkColor)
-      .font('Helvetica')
-      .fontSize(9.3)
-      .text(pdfSafe(meta.directorTitle), 56 + halfW, rightY, {
+      .font('Times-Roman')
+      .fontSize(9.5)
+      .text(pdfSafe(meta.directorTitle), leftX + halfW + 6, rightY, {
         width: halfW - 12,
         align: 'center',
       });
     doc
-      .font('Helvetica-Bold')
-      .fontSize(9.5)
-      .text(pdfSafe(meta.clientFull), 56 + halfW, rightY + 15, {
+      .font('Times-Bold')
+      .fontSize(10)
+      .text(pdfSafe(meta.clientFull), leftX + halfW + 6, rightY + 15, {
         width: halfW - 12,
         align: 'center',
       });
 
-    /* --- LETTRE D'ACCEPTATION (DERNIÈRE PAGE — FIDÈLE AU MODÈLE) --- */
+    /* --- LETTRE D'ACCEPTATION (DERNIÈRE PAGE) --- */
     doc.addPage();
     doc
-      .fillColor(darkColor)
-      .font('Helvetica')
-      .fontSize(10)
-      .text(pdfSafe(`Abidjan, le ${meta.formattedDate}`), 50, doc.y, {
-        width: contentWidth,
-        align: 'right',
-      });
-    doc.moveDown(1.2);
-    doc.fillColor(darkColor).font('Helvetica-Bold').fontSize(10.5).text("A l'attention de :");
-    if (meta.directorName) {
-      doc.font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.directorName));
-    }
-    doc.font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.directorTitle));
-    doc.font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.clientFull));
+      .fillColor(black)
+      .font('Times-Roman')
+      .fontSize(11)
+      .text(pdfSafe(`Abidjan, le ${meta.formattedDate}`), leftX, doc.y, { width: contentWidth });
+    doc.moveDown(1.1);
+    doc.font('Times-Bold').text("A l'attention de :");
+    doc.moveDown(0.25);
+    if (meta.directorName) doc.font('Times-Bold').text(pdfSafe(meta.directorName));
+    doc.font('Times-Bold').text(pdfSafe(meta.directorTitle));
+    doc.font('Times-Bold').text(pdfSafe(meta.clientFull));
     doc.moveDown(1);
     doc
-      .font('Helvetica-Bold')
-      .fontSize(10)
+      .font('Times-Bold')
+      .fontSize(10.5)
       .text('Références : ', { continued: true })
-      .font('Helvetica')
+      .font('Times-Roman')
       .text(pdfSafe(meta.acceptanceRef));
     doc.moveDown(0.5);
     doc
-      .font('Helvetica-Bold')
-      .fontSize(10.5)
+      .font('Times-Bold')
+      .fontSize(11)
       .text('Objet : ', { continued: true })
       .text(pdfSafe("Nomination du Professionnel de l'expertise comptable"));
     doc.moveDown(1);
-    doc.font('Helvetica').fontSize(10.5).fillColor(darkColor);
-    doc.text('Monsieur,');
+    doc.font('Times-Roman').fontSize(11).text('Monsieur,');
     doc.moveDown(0.5);
     doc.text(
       pdfSafe(
         "Nous avons le plaisir d'accepter la mission de tenue intégrale des comptes et de l'établissement des obligations fiscales et sociales liées de votre entreprise.",
       ),
-      { align: 'justify', lineGap: 3 },
+      leftX,
+      doc.y,
+      { width: contentWidth, align: 'justify', lineGap: 3 },
     );
     doc.moveDown(0.7);
     doc.text(
       pdfSafe(
         "Nous déclarons qu'il n'existe pas d'incompatibilité ou autres empêchements à l'exercice de cette fonction.",
       ),
-      { align: 'justify', lineGap: 3 },
+      leftX,
+      doc.y,
+      { width: contentWidth, align: 'justify', lineGap: 3 },
     );
     doc.moveDown(0.7);
     doc.text(
       pdfSafe(
         "Nous vous remercions de la confiance que vous nous témoignez en envisageant de nous confier la mission d'accompagnement comptable et fiscal de votre entreprise.",
       ),
-      { align: 'justify', lineGap: 3 },
+      leftX,
+      doc.y,
+      { width: contentWidth, align: 'justify', lineGap: 3 },
     );
     doc.moveDown(2);
-    doc
-      .fillColor(brandColor)
-      .font('Helvetica-Bold')
-      .fontSize(11)
-      .text(pdfSafe(meta.cabinetName.toUpperCase()));
+    doc.font('Times-Bold').fontSize(11).text(pdfSafe(meta.cabinetName.toUpperCase()));
     doc.moveDown(1.8);
-    doc.fillColor('#94A3B8').font('Helvetica').fontSize(10).text('________________');
-    doc.moveDown(0.3);
-    if (meta.signatoryName) {
-      doc.fillColor(darkColor).font('Helvetica-Bold').fontSize(10.5).text(pdfSafe(meta.signatoryName));
-    }
-    if (meta.signatoryTitle) {
-      doc.fillColor(mutedColor).font('Helvetica').fontSize(9.5).text(pdfSafe(meta.signatoryTitle));
-    }
-    if (meta.signatoryRef) {
-      doc.fillColor(mutedColor).font('Helvetica').fontSize(9).text(pdfSafe(meta.signatoryRef));
-    }
+    doc.font('Times-Roman').fontSize(11).text('________________');
+    doc.moveDown(0.25);
+    if (meta.signatoryName) doc.font('Times-Bold').fontSize(11).text(pdfSafe(meta.signatoryName));
+    if (meta.signatoryTitle) doc.font('Times-Roman').fontSize(10).text(pdfSafe(meta.signatoryTitle));
+    if (meta.signatoryRef) doc.font('Times-Roman').fontSize(9.5).text(pdfSafe(meta.signatoryRef));
 
     /* --- EN-TÊTES & PIEDS DE PAGE SUR PAGES 2..N --- */
     const range = doc.bufferedPageRange();
@@ -1818,49 +1777,47 @@ export async function buildMissionLetterPdf(
     );
     for (let i = 1; i < totalPages; i++) {
       doc.switchToPage(range.start + i);
+      const savedTop = doc.page.margins.top;
+      const savedBottom = doc.page.margins.bottom;
+      doc.page.margins.top = 0;
+      doc.page.margins.bottom = 0;
+
       if (logoInfo) {
-        const hDim = fitDimensions(logoInfo.width, logoInfo.height, 74, 24);
+        const hDim = fitDimensions(logoInfo.width, logoInfo.height, 110, 32);
         try {
-          doc.image(logoInfo.buffer, 50, 22, { width: hDim.width, height: hDim.height });
+          doc.image(logoInfo.buffer, leftX, 18, { width: hDim.width, height: hDim.height });
         } catch {
           // ignore
         }
       }
       doc
-        .fillColor(brandColor)
-        .font('Helvetica-Bold')
+        .fillColor(grayMuted)
+        .font('Times-Bold')
         .fontSize(8.5)
-        .text(pdfSafe(`LETTRE DE MISSION N° ${letter.reference}`), 50, 28, {
+        .text(pdfSafe(`LETTRE DE MISSION N° ${letter.reference}`), leftX, 28, {
           width: contentWidth,
           align: 'right',
+          lineBreak: false,
         });
-      doc
-        .save()
-        .moveTo(50, 48)
-        .lineTo(pageWidth - 50, 48)
-        .strokeColor('#E2E8F0')
-        .lineWidth(0.7)
-        .stroke()
-        .restore();
 
-      const footY = doc.page.height - 40;
+      const footY = doc.page.height - 38;
       doc
-        .save()
-        .moveTo(50, footY - 6)
-        .lineTo(pageWidth - 50, footY - 6)
-        .strokeColor('#E2E8F0')
-        .lineWidth(0.7)
-        .stroke()
-        .restore();
-      doc
-        .fillColor(mutedColor)
-        .font('Helvetica')
-        .fontSize(8.3)
-        .text(pdfFooterText, 50, footY, { width: contentWidth - 80, align: 'left' });
-      doc.text(`Page ${i + 1}/${totalPages}`, 50, footY, {
+        .fillColor(grayMuted)
+        .font('Times-Roman')
+        .fontSize(8.5)
+        .text(pdfFooterText, leftX, footY, {
+          width: contentWidth - 80,
+          align: 'left',
+          lineBreak: false,
+        });
+      doc.text(`Page ${i + 1}/${totalPages}`, leftX, footY, {
         width: contentWidth,
         align: 'right',
+        lineBreak: false,
       });
+
+      doc.page.margins.top = savedTop;
+      doc.page.margins.bottom = savedBottom;
     }
 
     doc.end();

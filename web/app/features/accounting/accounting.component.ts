@@ -73,6 +73,10 @@ export class AccountingComponent implements OnInit {
   lettersTotal = 0;
   lettersPage = 1;
   readonly lettersPageSize = 10;
+  letterSearch = '';
+  letterStatusFilter: '' | 'draft' | 'sent' | 'signed' = '';
+  letterCounts = { all: 0, draft: 0, sent: 0, signed: 0 };
+  private letterSearchTimer: any = null;
   showLetterForm = false;
   showCabinetSettings = false;
   showGeneralConditions = false;
@@ -472,13 +476,40 @@ export class AccountingComponent implements OnInit {
     return Math.max(1, Math.ceil(this.lettersTotal / this.lettersPageSize));
   }
 
+  onLetterSearchInput(val: string) {
+    this.letterSearch = val;
+    if (this.letterSearchTimer) clearTimeout(this.letterSearchTimer);
+    this.letterSearchTimer = setTimeout(() => {
+      void this.loadLetters(1);
+    }, 220);
+  }
+
+  clearLetterSearch() {
+    this.letterSearch = '';
+    if (this.letterSearchTimer) clearTimeout(this.letterSearchTimer);
+    void this.loadLetters(1);
+  }
+
+  setLetterStatusFilter(status: '' | 'draft' | 'sent' | 'signed') {
+    if (this.letterStatusFilter === status) return;
+    this.letterStatusFilter = status;
+    void this.loadLetters(1);
+  }
+
   async loadLetters(page = 1) {
     this.busy = true;
     this.error = '';
     try {
-      const data = await this.vm.api(`accounting/mission-letters?page=${page}&pageSize=${this.lettersPageSize}`);
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(this.lettersPageSize),
+      });
+      if (this.letterSearch.trim()) params.set('q', this.letterSearch.trim());
+      if (this.letterStatusFilter) params.set('status', this.letterStatusFilter);
+      const data = await this.vm.api(`accounting/mission-letters?${params.toString()}`);
       this.letters = data.items || [];
       this.lettersTotal = data.total ?? this.letters.length;
+      if (data.counts) this.letterCounts = data.counts;
       this.lettersPage = data.page ?? page;
       this.lettersLoaded = true;
     } catch (e: any) {
@@ -564,11 +595,16 @@ export class AccountingComponent implements OnInit {
     this.busy = true;
     this.error = '';
     try {
-      const updated = await this.vm.api(`accounting/mission-letters/${letter.id}`, 'PATCH', { status });
-      this.letters = this.letters.map((l) => (l.id === updated.id ? { ...l, status: updated.status } : l));
+      await this.vm.api(`accounting/mission-letters/${letter.id}`, 'PATCH', { status });
+      this.notice =
+        status === 'sent'
+          ? `Lettre N° ${letter.reference} marquée comme Envoyée ✉️`
+          : status === 'signed'
+            ? `Lettre N° ${letter.reference} marquée comme Signée ✅`
+            : `Lettre N° ${letter.reference} remise en Brouillon.`;
+      await this.loadLetters(this.lettersPage);
     } catch (e: any) {
       this.error = e?.message || 'Impossible de modifier le statut.';
-    } finally {
       this.busy = false;
       this.sync();
     }

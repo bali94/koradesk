@@ -740,6 +740,9 @@
                   <th>Compte Charge/Immo</th>
                   <th>Compte Tiers</th>
                   <th>Contrôle</th>
+                  @if (vm.canManage) {
+                    <th style="text-align: right;">Action</th>
+                  }
                 </tr>
               </thead>
               <tbody>
@@ -793,6 +796,11 @@
                         <div class="muted" style="font-size: 11px; margin-top: 3px;">{{ inv.notes }}</div>
                       }
                     </td>
+                    @if (vm.canManage) {
+                      <td style="text-align: right;">
+                        <button type="button" class="admin-btn-action danger" title="Supprimer cette facture" (click)="deleteFneInvoice(inv)">🗑️</button>
+                      </td>
+                    }
                   </tr>
                 }
               </tbody>

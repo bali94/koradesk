@@ -14,6 +14,7 @@ export class ApiClient {
     const response = await fetch(`${__KORA_API_BASE__}/${path}`, {
       method,
       credentials: 'include',
+      cache: 'no-store',
       headers: {
         ...(multipart
           ? {}

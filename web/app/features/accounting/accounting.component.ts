@@ -655,12 +655,23 @@ export class AccountingComponent implements OnInit {
   async deleteLetter(letter: any) {
     if (!confirm(`Supprimer la lettre de mission N° ${letter.reference} (${letter.client_name}) ?`)) return;
     this.busy = true;
+    this.error = '';
     try {
       await this.vm.api(`accounting/mission-letters/${letter.id}`, 'DELETE');
+      this.letters = this.letters.filter((l) => l.id !== letter.id);
+      this.lettersTotal = Math.max(0, this.lettersTotal - 1);
       this.notice = 'Lettre supprimée.';
-      await this.loadLetters(this.lettersPage);
+      this.sync();
+      const targetPage = this.letters.length === 0 && this.lettersPage > 1 ? this.lettersPage - 1 : this.lettersPage;
+      await this.loadLetters(targetPage);
     } catch (e: any) {
-      this.error = e?.message || 'Suppression impossible.';
+      if (e?.status === 404) {
+        this.letters = this.letters.filter((l) => l.id !== letter.id);
+        this.sync();
+        await this.loadLetters(1);
+      } else {
+        this.error = e?.message || 'Suppression impossible.';
+      }
     } finally {
       this.busy = false;
       this.sync();
@@ -875,15 +886,62 @@ export class AccountingComponent implements OnInit {
   async deleteFneBatch(batch: any) {
     if (!confirm(`Supprimer le lot FNE « ${batch.dossier_name} » (${batch.invoice_count} factures) ?`)) return;
     this.busy = true;
+    this.error = '';
     try {
       await this.vm.api(`accounting/fne/batches/${batch.id}`, 'DELETE');
+      this.fneBatches = this.fneBatches.filter((b) => b.id !== batch.id);
+      this.fneBatchesTotal = Math.max(0, this.fneBatchesTotal - 1);
       if (this.selectedFneBatch?.id === batch.id) {
         this.selectedFneBatch = null;
         this.fneInvoices = [];
+        this.fneInvoicesTotal = 0;
       }
-      await this.loadFneBatches(this.fneBatchesPage);
+      this.notice = `Lot FNE « ${batch.dossier_name} » supprimé.`;
+      this.sync();
+      const targetPage =
+        this.fneBatches.length === 0 && this.fneBatchesPage > 1
+          ? this.fneBatchesPage - 1
+          : this.fneBatchesPage;
+      await this.loadFneBatches(targetPage);
     } catch (e: any) {
-      this.error = e?.message || 'Suppression impossible.';
+      if (e?.status === 404) {
+        this.fneBatches = this.fneBatches.filter((b) => b.id !== batch.id);
+        if (this.selectedFneBatch?.id === batch.id) {
+          this.selectedFneBatch = null;
+          this.fneInvoices = [];
+        }
+        this.sync();
+        await this.loadFneBatches(1);
+      } else {
+        this.error = e?.message || 'Suppression impossible.';
+      }
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async deleteFneInvoice(inv: any) {
+    if (!confirm(`Supprimer la facture FNE ${inv.invoice_number || inv.filename} ?`)) return;
+    this.busy = true;
+    this.error = '';
+    try {
+      const res = await this.vm.api(`accounting/fne/invoices/${inv.id}`, 'DELETE');
+      this.fneInvoices = this.fneInvoices.filter((i) => i.id !== inv.id);
+      this.fneInvoicesTotal = Math.max(0, this.fneInvoicesTotal - 1);
+      if (res?.batch) {
+        this.selectedFneBatch = res.batch;
+        this.fneBatches = this.fneBatches.map((b) => (b.id === res.batch.id ? res.batch : b));
+      }
+      this.notice = 'Facture FNE supprimée.';
+      this.sync();
+    } catch (e: any) {
+      if (e?.status === 404) {
+        this.fneInvoices = this.fneInvoices.filter((i) => i.id !== inv.id);
+        this.sync();
+      } else {
+        this.error = e?.message || 'Impossible de supprimer cette facture FNE.';
+      }
     } finally {
       this.busy = false;
       this.sync();
@@ -1105,12 +1163,25 @@ export class AccountingComponent implements OnInit {
   async deleteBankStatement(stmt: any) {
     if (!confirm(`Supprimer ce relevé bancaire (${stmt.dossier_name}) ?`)) return;
     this.busy = true;
+    this.error = '';
     try {
       await this.vm.api(`accounting/bank/statements/${stmt.id}`, 'DELETE');
+      this.bankStatements = this.bankStatements.filter((s) => s.id !== stmt.id);
+      this.bankTotal = Math.max(0, this.bankTotal - 1);
       if (this.selectedStatement?.id === stmt.id) this.selectedStatement = null;
-      await this.loadBankStatements(this.bankPage);
+      this.notice = 'Relevé bancaire supprimé.';
+      this.sync();
+      const targetPage =
+        this.bankStatements.length === 0 && this.bankPage > 1 ? this.bankPage - 1 : this.bankPage;
+      await this.loadBankStatements(targetPage);
     } catch (e: any) {
-      this.error = e?.message || 'Suppression impossible.';
+      if (e?.status === 404) {
+        this.bankStatements = this.bankStatements.filter((s) => s.id !== stmt.id);
+        this.sync();
+        await this.loadBankStatements(1);
+      } else {
+        this.error = e?.message || 'Suppression impossible.';
+      }
     } finally {
       this.busy = false;
       this.sync();

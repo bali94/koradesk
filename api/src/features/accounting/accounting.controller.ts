@@ -146,6 +146,11 @@ export class AccountingController {
     return this.service.deleteFneBatch(req, id);
   }
 
+  @Delete('fne/invoices/:id')
+  async deleteFneInvoice(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.deleteFneInvoice(req, id);
+  }
+
   @Get('fne/batches/:id/export')
   async exportFneBatch(
     @Req() req: TenantRequest,

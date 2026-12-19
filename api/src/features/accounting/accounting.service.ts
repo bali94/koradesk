@@ -879,6 +879,40 @@ export class AccountingService {
     return { ok: true };
   }
 
+  async deleteFneInvoice(req: TenantRequest, invoiceId: string) {
+    manager(req.context);
+    const orgId = req.context.organisationId;
+    const del = await this.db.query(
+      'DELETE FROM accounting_fne_invoices WHERE id=$1 AND organisation_id=$2 RETURNING id, batch_id',
+      [id(invoiceId), orgId],
+    );
+    if (!del.rowCount) throw new NotFoundException('Facture FNE introuvable');
+    const batchId = del.rows[0].batch_id;
+    const updatedBatch = await this.db.query(
+      `UPDATE accounting_fne_batches b
+       SET invoice_count = stats.cnt,
+           total_ht = stats.sum_ht,
+           total_tva = stats.sum_tva,
+           total_ttc = stats.sum_ttc,
+           duplicates_count = stats.dup_cnt,
+           alerts_count = stats.alert_cnt
+       FROM (
+         SELECT COUNT(*)::int AS cnt,
+                COALESCE(SUM(total_ht), 0) AS sum_ht,
+                COALESCE(SUM(total_tva), 0) AS sum_tva,
+                COALESCE(SUM(total_ttc), 0) AS sum_ttc,
+                COUNT(*) FILTER (WHERE is_duplicate)::int AS dup_cnt,
+                COUNT(*) FILTER (WHERE is_asset_alert OR NOT arithmetic_ok)::int AS alert_cnt
+         FROM accounting_fne_invoices
+         WHERE batch_id=$1 AND organisation_id=$2
+       ) stats
+       WHERE b.id=$1 AND b.organisation_id=$2
+       RETURNING b.*`,
+      [batchId, orgId],
+    );
+    return { ok: true, batch: updatedBatch.rows[0] || null };
+  }
+
   async exportFneBatch(req: TenantRequest, batchId: string, format: string, res: any) {
     staff(req.context);
     const bid = id(batchId);

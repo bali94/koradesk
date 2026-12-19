@@ -8,6 +8,19 @@ const { OperatorService } = require('../api-dist/src/features/operator/operator.
 const { TicketService } = require('../api-dist/src/features/ticket/ticket.service');
 const { ProjectService } = require('../api-dist/src/features/project/project.service');
 const { WebsiteService } = require('../api-dist/src/features/website/website.service');
+const { DocumentService } = require('../api-dist/src/features/document/document.service');
+const { AuditService } = require('../api-dist/src/features/audit/audit.service');
+const {
+  generateTotpSecret,
+  encryptTotpSecret,
+  decryptTotpSecret,
+  generateTotpCode,
+  verifyTotpCode,
+  generateBackupCodes,
+  hashBackupCode,
+  sign2faChallenge,
+  verify2faChallenge,
+} = require('../api-dist/src/features/auth/totp.util');
 const { isAllowedCorsOrigin } = require('../api-dist/src/bootstrap');
 const {
   parseFneInvoiceText,
@@ -19,7 +32,7 @@ const {
 
 test('all feature modules wire a separate controller and injectable service', () => {
   const features = Reflect.getMetadata(MODULE_METADATA.IMPORTS, AppModule).slice(1);
-  assert.equal(features.length, 15);
+  assert.equal(features.length, 17);
   for (const feature of features) {
     const [controller] = Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, feature);
     const [service] = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, feature);
@@ -234,4 +247,98 @@ TVA normal - TVA sur HT 18,00% - A309 32218%55 678`;
   const pdfBuf = await buildMissionLetterPdf(sampleLetter, logoAsset);
   assert.ok(Buffer.isBuffer(pdfBuf) && pdfBuf.length > 3000);
   assert.equal(pdfBuf.subarray(0, 5).toString('utf8'), '%PDF-');
+});
+
+test('document folder access control enforces restricted visibility and read-only permissions', async () => {
+  const orgId = 'bbdb989a-58c0-4df8-8839-2256e7f39f57';
+  const folderId = '11111111-1111-4111-8111-111111111111';
+  const adminId = '22222222-2222-4222-8222-222222222222';
+  const viewerId = '33333333-3333-4333-8333-333333333333';
+  const outsiderId = '44444444-4444-4444-8444-444444444444';
+
+  const docService = new DocumentService({
+    async query(sql, values) {
+      if (sql.includes('FROM document_folders f')) {
+        const uid = values[1];
+        return {
+          rows: [
+            {
+              id: folderId,
+              organisation_id: orgId,
+              name: 'Dossier Confidentiel',
+              access_scope: 'restricted',
+              created_by: adminId,
+              explicit_permission: uid === viewerId ? 'view' : null,
+            },
+          ],
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  });
+
+  // Unauthorized member receives 403 on restricted folder
+  await assert.rejects(
+    docService.assertCanViewFolder(
+      { context: { organisationId: orgId, userId: outsiderId, role: 'member' } },
+      folderId,
+    ),
+    (e) => e.getStatus() === 403,
+  );
+
+  // Granted viewer can view, but cannot edit/upload (403)
+  const viewRes = await docService.assertCanViewFolder(
+    { context: { organisationId: orgId, userId: viewerId, role: 'member' } },
+    folderId,
+  );
+  assert.equal(viewRes.permission, 'view');
+  await assert.rejects(
+    docService.assertCanEditFolder(
+      { context: { organisationId: orgId, userId: viewerId, role: 'member' } },
+      folderId,
+    ),
+    (e) => e.getStatus() === 403,
+  );
+
+  // Admin has full manage rights
+  const adminRes = await docService.assertCanEditFolder(
+    { context: { organisationId: orgId, userId: adminId, role: 'admin' } },
+    folderId,
+  );
+  assert.equal(adminRes.permission, 'manage');
+});
+
+test('2FA TOTP crypto, encryption, backup codes, challenge tokens and AuditService role guard work', async () => {
+  const secret = generateTotpSecret();
+  assert.ok(secret.length >= 32);
+
+  const enc = encryptTotpSecret(secret);
+  assert.ok(enc.startsWith('v1:'));
+  assert.equal(decryptTotpSecret(enc), secret);
+
+  const now = 1760000000000;
+  const code = generateTotpCode(secret, Math.floor(now / 30000));
+  assert.equal(code.length, 6);
+  assert.equal(verifyTotpCode(secret, code, now), true);
+  assert.equal(verifyTotpCode(secret, '000000', now), code === '000000');
+
+  const backups = generateBackupCodes(8);
+  assert.equal(backups.plain.length, 8);
+  assert.equal(backups.hashes.length, 8);
+  assert.equal(hashBackupCode(backups.plain[0]), backups.hashes[0]);
+
+  const token = sign2faChallenge('user-123', 60);
+  assert.equal(verify2faChallenge(token), 'user-123');
+  assert.equal(verify2faChallenge(token + 'tampered'), null);
+
+  const auditService = new AuditService({
+    query() {
+      assert.fail('Non-manager audit query reached database');
+    },
+  });
+  for (const role of ['member', 'requester']) {
+    const req = { context: { organisationId: 'org-1', userId: 'u-1', role } };
+    await assert.rejects(auditService.list(req, {}), (e) => e.getStatus() === 403);
+    await assert.rejects(auditService.exportCsv(req, {}), (e) => e.getStatus() === 403);
+  }
 });

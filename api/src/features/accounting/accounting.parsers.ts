@@ -3,6 +3,7 @@ export {
   buildMissionLetterPdf,
   DEFAULT_GENERAL_CONDITIONS_TEXT,
   LogoAsset,
+  MissionLetterMedia,
   normalizeBrandHex,
   numberToFrenchWords,
 } from './mission-letter.generator';
@@ -645,4 +646,94 @@ export function reconcileBankWithLedger(bankOps: BankOperation[], ledgerCsv: str
     ledger_only: ledgerOnly.slice(0, 200),
   };
 }
+
+/* =====================================================================
+ * 5. EXPORT FORMAT SAGE 100 NATIF (#FLG 000 / #VER 18 / #MECG / #FIN)
+ * ===================================================================== */
+export type SageMecgEntry = {
+  journal: string;
+  datePiece: string; // JJMMAA
+  dateSaisie: string; // JJMMAA
+  numPiece: string;
+  numFacture?: string;
+  reference?: string;
+  compteGeneral: string;
+  compteGeneralContrepartie?: string;
+  compteTiers?: string;
+  compteTiersContrepartie?: string;
+  libelle: string;
+  sens: 0 | 1; // 0 = Débit, 1 = Crédit
+  montant: number;
+  codeTaxe?: string;
+};
+
+function sanitizeSageField(value: unknown, maxLen: number): string {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/[\t\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function formatSageAmount(amount: number): string {
+  const clean = Math.abs(Number(amount) || 0);
+  const rounded = Math.round(clean * 100) / 100;
+  if (Number.isInteger(rounded)) return String(rounded);
+  return rounded.toFixed(2).replace('.', ',');
+}
+
+export function buildSageFormatFile(entries: SageMecgEntry[]): Buffer {
+  const lines: string[] = ['#FLG 000', '#VER 18', '#DEV '];
+  for (const e of entries) {
+    // Exact 39-field #MECG record matching Sage 100 Format Sage v18
+    lines.push(
+      '#MECG',
+      sanitizeSageField(e.journal, 6).toUpperCase(), // 01 Code journal
+      sanitizeSageField(e.datePiece, 6), // 02 Date de pièce (JJMMAA)
+      sanitizeSageField(e.dateSaisie, 6), // 03 Date de saisie (JJMMAA)
+      sanitizeSageField(e.numPiece, 13), // 04 N° de pièce
+      sanitizeSageField(e.numFacture || '', 13), // 05 N° de facture
+      sanitizeSageField(e.reference || '', 17), // 06 Référence
+      sanitizeSageField(e.compteGeneral, 13), // 07 Compte général
+      sanitizeSageField(e.compteGeneralContrepartie || '', 13), // 08 Compte général contrepartie
+      sanitizeSageField(e.compteTiers || '', 17), // 09 Compte tiers
+      sanitizeSageField(e.compteTiersContrepartie || '', 17), // 10 Compte tiers contrepartie
+      sanitizeSageField(e.libelle, 35).toUpperCase(), // 11 Libellé écriture
+      '0', // 12 Mode de règlement
+      '', // 13 Date d'échéance
+      '0,000000', // 14 Parité devise
+      '0,00', // 15 Quantité / montant devise
+      '0', // 16 N° devise
+      e.sens === 1 ? '1' : '0', // 17 Sens (0=Débit, 1=Crédit)
+      formatSageAmount(e.montant), // 18 Montant
+      '', // 19 Lettrage
+      '', // 20 Pointage
+      sanitizeSageField(e.codeTaxe || '', 5), // 21 Code taxe
+      '0', // 22
+      '0', // 23
+      '0', // 24
+      '', // 25
+      '', // 26
+      '0', // 27
+      '0', // 28
+      '0', // 29
+      '', // 30
+      '', // 31
+      '', // 32
+      '', // 33
+      '0', // 34
+      '0', // 35
+      '', // 36
+      '', // 37
+      '0', // 38
+      '', // 39
+    );
+  }
+  lines.push('#FIN');
+  return Buffer.from(lines.join('\r\n') + '\r\n', 'latin1');
+}
+
 

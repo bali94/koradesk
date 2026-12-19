@@ -63,4 +63,16 @@ export class MembersComponent {
       this.vm.message = 'Collaborateur créé. Aucun email envoyé.';
     });
   }
+
+  async resetMember2fa(member: Member) {
+    if (!confirm(`Réinitialiser la double authentification (2FA) de ${member.name} ?`)) return;
+    await this.vm.run(async () => {
+      await this.vm.api(`members/${member.id}/reset-2fa`, 'POST', {});
+      this.vm.members = await this.vm.api('members');
+      if (this.vm.user && this.vm.user.id === member.id) {
+        this.vm.user = { ...this.vm.user, totp_enabled: false };
+      }
+      this.vm.message = `2FA réinitialisé pour ${member.name}.`;
+    });
+  }
 }

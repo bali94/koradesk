@@ -12,18 +12,47 @@
         <thead>
           <tr>
             <th>Nom</th>
+            <th>Email</th>
             <th>Rôle</th>
+            <th>Sécurité 2FA</th>
+            @if (vm.role === 'admin') {
+              <th style="text-align: right;">Actions</th>
+            }
           </tr>
         </thead>
         <tbody>
           @for (m of pagedMembers; track m.id) {
             <tr>
               <td><strong>{{ m.name }}</strong></td>
+              <td class="muted">{{ m.email || '—' }}</td>
               <td><span class="tag">{{ roleLabel(m.role) }}</span></td>
+              <td>
+                @if (m.totp_enabled) {
+                  <span class="tag" style="background: #dcfce7; color: #166534;">🔐 Activé</span>
+                } @else {
+                  <span class="muted" style="font-size: 12px;">Non activé</span>
+                }
+              </td>
+              @if (vm.role === 'admin') {
+                <td style="text-align: right;">
+                  @if (m.totp_enabled) {
+                    <button
+                      type="button"
+                      class="btn small outline"
+                      [disabled]="vm.busy"
+                      (click)="resetMember2fa(m)"
+                    >
+                      Réinitialiser 2FA
+                    </button>
+                  } @else {
+                    <span class="muted" style="font-size: 12px;">—</span>
+                  }
+                </td>
+              }
             </tr>
           } @empty {
             <tr>
-              <td colspan="2" class="muted" style="text-align: center; padding: 18px;">Aucun membre.</td>
+              <td [attr.colspan]="vm.role === 'admin' ? 5 : 4" class="muted" style="text-align: center; padding: 18px;">Aucun membre.</td>
             </tr>
           }
         </tbody>

@@ -88,6 +88,15 @@
             <small [title]="vm.roleLabel">{{ vm.roleLabel }}</small>
           </div>
         </div>
+        <button
+          type="button"
+          class="btn small sidebar-sec-btn"
+          [class.sec-on]="vm.user.totp_enabled"
+          (click)="vm.showSecurityModal = true"
+        >
+          <span>🔐 Sécurité 2FA</span>
+          <span class="sec-pill">{{ vm.user.totp_enabled ? 'Actif' : 'Activer' }}</span>
+        </button>
         <button class="btn small sidebar-logout-btn" [disabled]="vm.busy" (click)="vm.logout()">
           Se déconnecter
         </button>
@@ -100,6 +109,16 @@
           <h1 class="app-view-title">{{ vm.view }}</h1>
           @if (vm.orgId) {
             <span class="org-badge-pill" title="Organisation active">{{ vm.currentOrgName }}</span>
+          }
+          @if (vm.canManage && vm.currentClientUrl) {
+            <button
+              type="button"
+              class="client-link-pill"
+              (click)="vm.copyClientUrl()"
+              [title]="'Copier le lien client dédié : ' + vm.currentClientUrl"
+            >
+              🔗 {{ vm.currentOrgSlug }}.koradesk.net
+            </button>
           }
           @if (vm.role === 'requester') {
             <span class="portal-badge-pill">Portail Client</span>
@@ -122,7 +141,7 @@
       </header>
 
       <div class="workspace-scrollable">
-        <main class="live-main workspace-body" [class.cabinet-wide]="vm.view === 'Cabinet'">
+        <main class="live-main workspace-body" [class.cabinet-wide]="vm.view === 'Cabinet' || vm.view === 'Dossiers' || vm.view === 'Historique'">
           @if (vm.error) {
             <div class="live-alert" role="alert">
               {{ vm.error }}
@@ -182,6 +201,12 @@
               @if (vm.view === 'Cabinet' && vm.isAccountingOrg) {
                 <kora-accounting-page />
               }
+              @if (vm.view === 'Dossiers') {
+                <kora-documents-page />
+              }
+              @if (vm.view === 'Historique' && vm.canManage) {
+                <kora-audit-page />
+              }
               @if (vm.role === 'admin') {
                 <kora-billing-page />
               }
@@ -198,4 +223,8 @@
       </div>
     </div>
   </div>
+
+  @if (vm.showSecurityModal) {
+    <kora-security-modal (close)="vm.showSecurityModal = false" />
+  }
 }

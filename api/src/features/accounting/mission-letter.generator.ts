@@ -27,7 +27,91 @@ export type LogoAsset = {
   mime_type: string;
 } | null;
 
+export type MissionLetterMedia = {
+  cabinetLogo?: LogoAsset;
+  clientLogo?: LogoAsset;
+  clientImages?: LogoAsset[];
+};
+
 const FONT_NAME = 'Times New Roman';
+
+const ALLOWED_FONTS = [
+  'Times New Roman',
+  'Arial',
+  'Calibri',
+  'Georgia',
+  'Cambria',
+  'Courier New',
+];
+
+function getLetterTheme(letter: any) {
+  const rawFont = String(letter?.font_family || '').trim();
+  const fontFamily = ALLOWED_FONTS.includes(rawFont) ? rawFont : FONT_NAME;
+  const parsedSize = parseInt(String(letter?.font_size ?? '11'), 10);
+  const fontSize = Number.isFinite(parsedSize) ? Math.min(14, Math.max(9, parsedSize)) : 11;
+  const rawStyle = String(letter?.letter_style || 'classic').trim().toLowerCase();
+  const letterStyle: 'classic' | 'modern' | 'sober' =
+    rawStyle === 'modern' || rawStyle === 'sober' ? rawStyle : 'classic';
+  const rawAccent = String(letter?.accent_color || '').trim().replace(/^#/, '');
+  const customAccent = /^[0-9a-fA-F]{6}$/.test(rawAccent) ? rawAccent.toUpperCase() : '2E74B5';
+  const listHex = letterStyle === 'sober' ? '000000' : customAccent;
+  const headingHex = letterStyle === 'modern' ? customAccent : '000000';
+  const coverBorderHex = letterStyle === 'modern' ? customAccent : 'BFBFBF';
+  const tableHeaderFill = letterStyle === 'modern' ? 'F1F5F9' : '';
+
+  const pdfFont =
+    fontFamily === 'Arial' || fontFamily === 'Calibri'
+      ? {
+          regular: 'Helvetica',
+          bold: 'Helvetica-Bold',
+          italic: 'Helvetica-Oblique',
+          boldItalic: 'Helvetica-BoldOblique',
+        }
+      : fontFamily === 'Courier New'
+        ? {
+            regular: 'Courier',
+            bold: 'Courier-Bold',
+            italic: 'Courier-Oblique',
+            boldItalic: 'Courier-BoldOblique',
+          }
+        : {
+            regular: 'Times-Roman',
+            bold: 'Times-Bold',
+            italic: 'Times-Italic',
+            boldItalic: 'Times-BoldItalic',
+          };
+
+  return {
+    fontFamily,
+    fontSize,
+    docxSizeDelta: (fontSize - 11) * 2,
+    pdfSizeDelta: fontSize - 11,
+    letterStyle,
+    listHex,
+    headingHex,
+    coverBorderHex,
+    tableHeaderFill,
+    pdfFont,
+  };
+}
+
+function normalizeMediaBundle(logoOrMedia?: LogoAsset | MissionLetterMedia): {
+  cabinetLogo: LogoAsset;
+  clientLogo: LogoAsset;
+  clientImages: LogoAsset[];
+} {
+  if (!logoOrMedia) return { cabinetLogo: null, clientLogo: null, clientImages: [] };
+  if ('data' in logoOrMedia) {
+    return { cabinetLogo: logoOrMedia, clientLogo: null, clientImages: [] };
+  }
+  return {
+    cabinetLogo: logoOrMedia.cabinetLogo ?? null,
+    clientLogo: logoOrMedia.clientLogo ?? null,
+    clientImages: Array.isArray(logoOrMedia.clientImages)
+      ? logoOrMedia.clientImages.slice(0, 3)
+      : [],
+  };
+}
 
 export const DEFAULT_GENERAL_CONDITIONS_TEXT = `Domaine d’application
 Les présentes conditions sont applicables aux conventions portant sur les missions conclues entre le professionnel de l’expertise comptable et son client ou adhérent.
@@ -317,59 +401,273 @@ function getLetterMeta(letter: any) {
   };
 }
 
-function run(text: string, opts: { bold?: boolean; italics?: boolean; size?: number; color?: string; underline?: boolean } = {}) {
-  return new TextRun({
-    text,
-    font: FONT_NAME,
-    bold: opts.bold,
-    italics: opts.italics,
-    size: opts.size ?? 22, // 11pt Times New Roman (exact model size)
-    color: opts.color ?? '000000',
-    ...(opts.underline ? { underline: {} } : {}),
-  });
+function makeDocxRun(fontFamily: string, sizeDelta: number) {
+  return (
+    text: string,
+    opts: { bold?: boolean; italics?: boolean; size?: number; color?: string; underline?: boolean } = {},
+  ) =>
+    new TextRun({
+      text,
+      font: fontFamily,
+      bold: opts.bold,
+      italics: opts.italics,
+      size: Math.max(14, (opts.size ?? 22) + sizeDelta),
+      color: opts.color ?? '000000',
+      ...(opts.underline ? { underline: {} } : {}),
+    });
 }
 
-const MODEL_BLUE = '2E74B5';
+type RichSpan = {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+};
 
-function buildDocxDashList(rawText: string, textColor = '000000'): Paragraph[] {
-  return String(rawText || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const { lead, rest } = parseBulletItem(l);
+type RichBlock = {
+  type: 'h1' | 'h2' | 'p' | 'li';
+  spans: RichSpan[];
+};
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'");
+}
+
+function parseInlineMarkdown(text: string): RichSpan[] {
+  const spans: RichSpan[] = [];
+  const rx = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = rx.exec(text)) !== null) {
+    if (m.index > last) spans.push({ text: text.slice(last, m.index) });
+    const tok = m[0];
+    if (tok.startsWith('***')) {
+      spans.push({ text: tok.slice(3, -3), bold: true, italic: true });
+    } else if (tok.startsWith('**')) {
+      spans.push({ text: tok.slice(2, -2), bold: true });
+    } else if (tok.startsWith('__')) {
+      spans.push({ text: tok.slice(2, -2), underline: true });
+    } else if (tok.startsWith('*')) {
+      spans.push({ text: tok.slice(1, -1), italic: true });
+    }
+    last = rx.lastIndex;
+  }
+  if (last < text.length) spans.push({ text: text.slice(last) });
+  return spans.filter((s) => s.text.length > 0);
+}
+
+function parseRichBlocks(raw: string, defaultAsBullets = false): RichBlock[] {
+  const src = String(raw || '').replace(/\r/g, '').trim();
+  if (!src) return [];
+
+  const hasHtml = /<\/?(?:b|strong|i|em|u|h[1-4]|p|div|ul|ol|li|br)\b/i.test(src);
+  if (!hasHtml) {
+    const blocks: RichBlock[] = [];
+    for (const rawLine of src.split('\n')) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('### ') || line.startsWith('## ')) {
+        blocks.push({ type: 'h2', spans: parseInlineMarkdown(line.replace(/^#{2,3}\s+/, '')) });
+      } else if (line.startsWith('# ')) {
+        blocks.push({ type: 'h1', spans: parseInlineMarkdown(line.slice(2)) });
+      } else if (defaultAsBullets || /^[•\-\*▪◦]\s+/.test(line)) {
+        const { lead, rest } = parseBulletItem(line);
+        const spans = lead
+          ? [{ text: `${lead} : `, bold: true }, ...parseInlineMarkdown(rest)]
+          : parseInlineMarkdown(rest);
+        blocks.push({ type: 'li', spans });
+      } else {
+        blocks.push({ type: 'p', spans: parseInlineMarkdown(line) });
+      }
+    }
+    return blocks;
+  }
+
+  // Clean HTML token parser (supports <b>, <strong>, <i>, <em>, <u>, <h1>..<h4>, <p>, <div>, <ul>, <ol>, <li>, <br>)
+  const blocks: RichBlock[] = [];
+  let currentType: RichBlock['type'] = defaultAsBullets ? 'li' : 'p';
+  let currentSpans: RichSpan[] = [];
+  let boldDepth = 0;
+  let italicDepth = 0;
+  let underlineDepth = 0;
+
+  const flush = () => {
+    const cleaned = currentSpans
+      .map((s) => ({ ...s, text: s.text.replace(/\s+/g, ' ') }))
+      .filter((s) => s.text.length > 0);
+    if (cleaned.length && cleaned.some((s) => s.text.trim().length > 0)) {
+      cleaned[0].text = cleaned[0].text.replace(/^\s+/, '');
+      cleaned[cleaned.length - 1].text = cleaned[cleaned.length - 1].text.replace(/\s+$/, '');
+      if (cleaned.some((s) => s.text.length > 0)) {
+        blocks.push({ type: currentType, spans: cleaned });
+      }
+    }
+    currentSpans = [];
+  };
+
+  const tokenRx = /(<\/?[a-zA-Z0-9]+(?:\s[^>]*)?\/?>)|([^<]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRx.exec(src)) !== null) {
+    if (match[2]) {
+      const txt = decodeHtmlEntities(match[2]);
+      if (txt) {
+        currentSpans.push({
+          text: txt,
+          bold: boldDepth > 0 || undefined,
+          italic: italicDepth > 0 || undefined,
+          underline: underlineDepth > 0 || undefined,
+        });
+      }
+      continue;
+    }
+    const tagStr = match[1];
+    const tagMatch = tagStr.match(/^<(\/?)([a-zA-Z0-9]+)/);
+    if (!tagMatch) continue;
+    const isClose = tagMatch[1] === '/';
+    const tag = tagMatch[2].toLowerCase();
+
+    if (tag === 'b' || tag === 'strong') {
+      boldDepth = Math.max(0, boldDepth + (isClose ? -1 : 1));
+    } else if (tag === 'i' || tag === 'em') {
+      italicDepth = Math.max(0, italicDepth + (isClose ? -1 : 1));
+    } else if (tag === 'u') {
+      underlineDepth = Math.max(0, underlineDepth + (isClose ? -1 : 1));
+    } else if (tag === 'br') {
+      flush();
+    } else if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+      flush();
+      currentType = isClose ? (defaultAsBullets ? 'li' : 'p') : 'h1';
+    } else if (tag === 'h4') {
+      flush();
+      currentType = isClose ? (defaultAsBullets ? 'li' : 'p') : 'h2';
+    } else if (tag === 'li') {
+      flush();
+      currentType = isClose ? (defaultAsBullets ? 'li' : 'p') : 'li';
+    } else if (tag === 'p' || tag === 'div' || tag === 'ul' || tag === 'ol') {
+      flush();
+      if (!isClose && (tag === 'p' || tag === 'div')) {
+        currentType = 'p';
+      }
+    }
+  }
+  flush();
+  return blocks;
+}
+
+function buildDocxRichBlocks(
+  rawText: string,
+  runFn: ReturnType<typeof makeDocxRun>,
+  opts: { defaultAsBullets?: boolean; textColor?: string; headingColor?: string } = {},
+): Paragraph[] {
+  const textColor = opts.textColor ?? '000000';
+  const headingColor = opts.headingColor ?? '000000';
+  const blocks = parseRichBlocks(rawText, !!opts.defaultAsBullets);
+
+  return blocks.map((b) => {
+    if (b.type === 'h1') {
+      return new Paragraph({
+        spacing: { before: 180, after: 80 },
+        keepNext: true,
+        children: b.spans.map((s) =>
+          runFn(s.text, {
+            bold: true,
+            italics: s.italic,
+            underline: s.underline,
+            size: 25,
+            color: headingColor,
+          }),
+        ),
+      });
+    }
+    if (b.type === 'h2') {
+      return new Paragraph({
+        spacing: { before: 140, after: 60 },
+        keepNext: true,
+        children: b.spans.map((s) =>
+          runFn(s.text, {
+            bold: true,
+            italics: s.italic,
+            underline: s.underline,
+            size: 23,
+            color: headingColor,
+          }),
+        ),
+      });
+    }
+    if (b.type === 'li') {
       return new Paragraph({
         alignment: AlignmentType.JUSTIFIED,
         indent: { left: 540, hanging: 220 },
         spacing: { after: 100 },
-        children: lead
-          ? [
-              run('- ', { size: 22 }),
-              run(`${lead} : `, { bold: true, size: 22, color: textColor }),
-              run(rest, { size: 22, color: textColor }),
-            ]
-          : [run('- ', { size: 22 }), run(rest, { size: 22, color: textColor })],
+        children: [
+          runFn('- ', { size: 22 }),
+          ...b.spans.map((s) =>
+            runFn(s.text, {
+              bold: s.bold,
+              italics: s.italic,
+              underline: s.underline,
+              size: 22,
+              color: textColor,
+            }),
+          ),
+        ],
       });
+    }
+    return new Paragraph({
+      alignment: AlignmentType.JUSTIFIED,
+      spacing: { after: 100 },
+      children: b.spans.map((s) =>
+        runFn(s.text, {
+          bold: s.bold,
+          italics: s.italic,
+          underline: s.underline,
+          size: 22,
+          color: textColor,
+        }),
+      ),
     });
+  });
 }
 
 /* =====================================================================
- * 1. EXPORT WORD (.DOCX) — FIDÈLE AU MODÈLE ORIGINAL (TIMES NEW ROMAN)
+ * 1. EXPORT WORD (.DOCX) — FIDÈLE AU MODÈLE + LOGO/PHOTOS CLIENT + STYLES
  * ===================================================================== */
 export async function buildMissionLetterDocx(
   letter: any,
-  logo?: LogoAsset,
+  logoOrMedia?: LogoAsset | MissionLetterMedia,
 ): Promise<Buffer> {
   const meta = getLetterMeta(letter);
-  const logoInfo = getLogoInfo(logo);
+  const theme = getLetterTheme(letter);
+  const run = makeDocxRun(theme.fontFamily, theme.docxSizeDelta);
+  const bundle = normalizeMediaBundle(logoOrMedia);
+  const logoInfo = getLogoInfo(bundle.cabinetLogo);
+  const clientLogoInfo = getLogoInfo(bundle.clientLogo);
+  const clientImagesInfo = bundle.clientImages
+    .map((img) => getLogoInfo(img))
+    .filter((x): x is NonNullable<ReturnType<typeof getLogoInfo>> => !!x);
   const coverLogoDim = logoInfo ? fitDimensions(logoInfo.width, logoInfo.height, 190, 84) : null;
   const headerLogoDim = logoInfo ? fitDimensions(logoInfo.width, logoInfo.height, 110, 34) : null;
+  const clientLogoDim = clientLogoInfo
+    ? fitDimensions(clientLogoInfo.width, clientLogoInfo.height, 160, 68)
+    : null;
 
   const sectionHeading = (roman: string, title: string) =>
     new Paragraph({
       spacing: { before: 240, after: 120 },
       keepNext: true,
-      children: [run(`${roman}.  ${title.toUpperCase()}`, { bold: true, size: 22 })],
+      children: [
+        run(`${roman}.  ${title.toUpperCase()}`, {
+          bold: true,
+          size: 22,
+          color: theme.headingHex,
+        }),
+      ],
     });
 
   const subHeading = (code: string, title: string) =>
@@ -377,12 +675,12 @@ export async function buildMissionLetterDocx(
       spacing: { before: 180, after: 80 },
       keepNext: true,
       children: [
-        run(`${code}. `, { size: 19 }),
-        run(title, { bold: true, size: 22 }),
+        run(`${code}. `, { size: 19, color: theme.headingHex }),
+        run(title, { bold: true, size: 22, color: theme.headingHex }),
       ],
     });
 
-  // Table Honoraires — IDENTIQUE au modèle (bordures noires, fond blanc, Mensuel grisé si 0, TOTAL aligné à droite)
+  // Table Honoraires — IDENTIQUE au modèle (bordures noires, fond blanc ou léger moderne, Mensuel grisé si 0, TOTAL droite)
   const tableColWidths = [6528, 1536, 1536]; // 9600 DXA total (68% / 16% / 16%)
   const cellMargins = { top: 80, bottom: 80, left: 120, right: 120 };
   const blackBorder = { style: BorderStyle.SINGLE, size: 6, color: '000000' };
@@ -397,11 +695,14 @@ export async function buildMissionLetterDocx(
             width: { size: tableColWidths[idx], type: WidthType.DXA },
             margins: cellMargins,
             verticalAlign: VerticalAlign.CENTER,
+            ...(theme.tableHeaderFill
+              ? { shading: { type: ShadingType.CLEAR, fill: theme.tableHeaderFill, color: 'auto' } }
+              : {}),
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
                 spacing: { before: 20, after: 20 },
-                children: [run(head, { bold: true, size: 19 })],
+                children: [run(head, { bold: true, size: 19, color: theme.headingHex })],
               }),
             ],
           }),
@@ -495,13 +796,15 @@ export async function buildMissionLetterDocx(
     }),
   ];
 
-  // Cover Page — faithful to original (logo top-left, framed box with Lettre de Mission N° / Pour : / Client, Month Year bottom)
+  // Cover Page — logo cabinet top-left, framed box (Lettre / Pour / Client + Client Logo), 1-3 client images, Month Year bottom
   const coverChildren: Array<Paragraph | Table> = [];
+  const hasGallery = clientImagesInfo.length > 0;
+  const coverAfterLogoSpace = hasGallery ? 700 : 1400;
   if (logoInfo && coverLogoDim) {
     coverChildren.push(
       new Paragraph({
         alignment: AlignmentType.LEFT,
-        spacing: { before: 60, after: 1400 },
+        spacing: { before: 60, after: coverAfterLogoSpace },
         children: [
           new ImageRun({
             data: logoInfo.buffer,
@@ -515,47 +818,75 @@ export async function buildMissionLetterDocx(
     coverChildren.push(
       new Paragraph({
         alignment: AlignmentType.LEFT,
-        spacing: { before: 120, after: 1400 },
-        children: [run(meta.cabinetName.toUpperCase(), { bold: true, size: 28 })],
+        spacing: { before: 120, after: coverAfterLogoSpace },
+        children: [run(meta.cabinetName.toUpperCase(), { bold: true, size: 28, color: theme.headingHex })],
       }),
     );
   }
+
+  const coverBoxBorders = {
+    top: { style: BorderStyle.SINGLE, size: 6, color: theme.coverBorderHex },
+    bottom: { style: BorderStyle.SINGLE, size: 6, color: theme.coverBorderHex },
+    left: {
+      style: BorderStyle.SINGLE,
+      size: theme.letterStyle === 'modern' ? 24 : 6,
+      color: theme.coverBorderHex,
+    },
+    right: { style: BorderStyle.SINGLE, size: 6, color: theme.coverBorderHex },
+  };
 
   coverChildren.push(
     new Table({
       width: { size: 9600, type: WidthType.DXA },
       layout: TableLayoutType.FIXED,
       columnWidths: [9600],
-      borders: {
-        top: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
-        bottom: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
-        left: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
-        right: { style: BorderStyle.SINGLE, size: 6, color: 'BFBFBF' },
-      },
+      borders: coverBoxBorders,
       rows: [
         new TableRow({
           cantSplit: true,
           children: [
             new TableCell({
               width: { size: 9600, type: WidthType.DXA },
-              margins: { top: 260, bottom: 260, left: 260, right: 260 },
+              margins: { top: 240, bottom: 240, left: 260, right: 260 },
               children: [
                 new Paragraph({
                   spacing: { after: 140 },
-                  children: [run(`Lettre de Mission N° ${letter.reference}`, { bold: true, size: 28 })],
+                  children: [
+                    run(`Lettre de Mission N° ${letter.reference}`, {
+                      bold: true,
+                      size: 28,
+                      color: theme.headingHex,
+                    }),
+                  ],
                 }),
                 new Paragraph({
                   spacing: { after: 100 },
                   children: [run('Pour :', { bold: true, size: 24 })],
                 }),
                 new Paragraph({
-                  spacing: { after: meta.clientSubtitle ? 80 : 0 },
+                  spacing: { after: meta.clientSubtitle || (clientLogoInfo && clientLogoDim) ? 90 : 0 },
                   children: [run(meta.clientFull, { bold: true, size: 28 })],
                 }),
                 ...(meta.clientSubtitle
                   ? [
                       new Paragraph({
+                        spacing: { after: clientLogoInfo && clientLogoDim ? 120 : 0 },
                         children: [run(meta.clientSubtitle, { bold: true, size: 22 })],
+                      }),
+                    ]
+                  : []),
+                ...(clientLogoInfo && clientLogoDim
+                  ? [
+                      new Paragraph({
+                        alignment: AlignmentType.LEFT,
+                        spacing: { before: 80, after: 40 },
+                        children: [
+                          new ImageRun({
+                            data: clientLogoInfo.buffer,
+                            type: clientLogoInfo.type,
+                            transformation: clientLogoDim,
+                          }),
+                        ],
                       }),
                     ]
                   : []),
@@ -565,9 +896,64 @@ export async function buildMissionLetterDocx(
         }),
       ],
     }),
+  );
+
+  if (hasGallery) {
+    const imgCount = clientImagesInfo.length;
+    const colW = Math.floor(9600 / imgCount);
+    const colWidths = clientImagesInfo.map((_, i) =>
+      i === imgCount - 1 ? 9600 - colW * (imgCount - 1) : colW,
+    );
+    const maxW = imgCount === 1 ? 340 : imgCount === 2 ? 235 : 155;
+    const maxH = 115;
+    const galleryBorder = { style: BorderStyle.SINGLE, size: 4, color: 'D9D9D9' };
+    coverChildren.push(
+      new Paragraph({ spacing: { before: 320, after: 80 }, children: [] }),
+      new Table({
+        width: { size: 9600, type: WidthType.DXA },
+        layout: TableLayoutType.FIXED,
+        columnWidths: colWidths,
+        borders: {
+          top: galleryBorder,
+          bottom: galleryBorder,
+          left: galleryBorder,
+          right: galleryBorder,
+          insideHorizontal: galleryBorder,
+          insideVertical: galleryBorder,
+        },
+        rows: [
+          new TableRow({
+            cantSplit: true,
+            children: clientImagesInfo.map((img, idx) => {
+              const dim = fitDimensions(img.width, img.height, maxW, maxH);
+              return new TableCell({
+                width: { size: colWidths[idx], type: WidthType.DXA },
+                margins: { top: 100, bottom: 100, left: 100, right: 100 },
+                verticalAlign: VerticalAlign.CENTER,
+                children: [
+                  new Paragraph({
+                    alignment: AlignmentType.CENTER,
+                    children: [
+                      new ImageRun({
+                        data: img.buffer,
+                        type: img.type,
+                        transformation: dim,
+                      }),
+                    ],
+                  }),
+                ],
+              });
+            }),
+          }),
+        ],
+      }),
+    );
+  }
+
+  coverChildren.push(
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { before: 1600 },
+      spacing: { before: hasGallery ? 680 : 1600 },
       children: [run(meta.monthYear, { bold: true, size: 22 })],
     }),
     new Paragraph({ children: [new PageBreak()] }),
@@ -666,9 +1052,9 @@ export async function buildMissionLetterDocx(
                 alignment: AlignmentType.RIGHT,
                 children: [
                   run(`${footerText}   |   Page `, { size: 16, color: '444444' }),
-                  new TextRun({ children: [PageNumber.CURRENT], font: FONT_NAME, size: 16, color: '444444' }),
+                  new TextRun({ children: [PageNumber.CURRENT], font: theme.fontFamily, size: 16, color: '444444' }),
                   run('/', { size: 16, color: '444444' }),
-                  new TextRun({ children: [PageNumber.TOTAL_PAGES], font: FONT_NAME, size: 16, color: '444444' }),
+                  new TextRun({ children: [PageNumber.TOTAL_PAGES], font: theme.fontFamily, size: 16, color: '444444' }),
                 ],
               }),
             ],
@@ -726,17 +1112,11 @@ export async function buildMissionLetterDocx(
             ? [
                 sectionHeading('I', 'VOTRE ENTREPRISE'),
                 ...(letter.activity_description
-                  ? String(letter.activity_description)
-                      .split('\n')
-                      .filter((l: string) => l.trim())
-                      .map(
-                        (l: string) =>
-                          new Paragraph({
-                            alignment: AlignmentType.JUSTIFIED,
-                            spacing: { after: 100 },
-                            children: [run(l.trim(), { size: 22 })],
-                          }),
-                      )
+                  ? buildDocxRichBlocks(String(letter.activity_description), run, {
+                      defaultAsBullets: false,
+                      textColor: '000000',
+                      headingColor: theme.headingHex,
+                    })
                   : []),
                 ...(letter.client_address
                   ? [
@@ -785,7 +1165,7 @@ export async function buildMissionLetterDocx(
                 spacing: { after: 60 },
                 children: [
                   run('- ', { size: 22 }),
-                  run(m.label, { size: 22, color: MODEL_BLUE }),
+                  run(m.label, { size: 22, color: theme.listHex }),
                 ],
               }),
           ),
@@ -804,7 +1184,11 @@ export async function buildMissionLetterDocx(
                     ),
                   ],
                 }),
-                ...buildDocxDashList(String(letter.specificities), MODEL_BLUE),
+                ...buildDocxRichBlocks(String(letter.specificities), run, {
+                  defaultAsBullets: true,
+                  textColor: theme.listHex,
+                  headingColor: theme.headingHex,
+                }),
               ]
             : []),
 
@@ -822,14 +1206,18 @@ export async function buildMissionLetterDocx(
                     ),
                   ],
                 }),
-                ...buildDocxDashList(String(letter.internal_controls), MODEL_BLUE),
+                ...buildDocxRichBlocks(String(letter.internal_controls), run, {
+                  defaultAsBullets: true,
+                  textColor: theme.listHex,
+                  headingColor: theme.headingHex,
+                }),
                 new Paragraph({
                   alignment: AlignmentType.JUSTIFIED,
                   spacing: { before: 80, after: 120 },
                   children: [
                     run(
                       'Le cabinet se décharge de toute réintégration fiscale si ces pièces font défaut ou ne sont pas conformes aux dispositions.',
-                      { bold: true, size: 22, color: MODEL_BLUE },
+                      { bold: true, size: 22, color: theme.listHex },
                     ),
                   ],
                 }),
@@ -844,10 +1232,10 @@ export async function buildMissionLetterDocx(
             spacing: { after: 100 },
             children: [
               run('- ', { size: 22 }),
-              run('Fréquence des livrables : ', { bold: true, size: 22, color: MODEL_BLUE }),
+              run('Fréquence des livrables : ', { bold: true, size: 22, color: theme.listHex }),
               run(
                 `Date limite de remise des pièces par ${meta.clientName} avant le 5 de chaque mois pour la TVA due le 15 ou le 20 selon la classification DGI.`,
-                { size: 22, color: MODEL_BLUE },
+                { size: 22, color: theme.listHex },
               ),
             ],
           }),
@@ -857,10 +1245,10 @@ export async function buildMissionLetterDocx(
             spacing: { after: 120 },
             children: [
               run('- ', { size: 22 }),
-              run('Modalités financières : ', { bold: true, size: 22, color: MODEL_BLUE }),
+              run('Modalités financières : ', { bold: true, size: 22, color: theme.listHex }),
               run(
                 'Montant des honoraires mensuels, frais de dossier pour l’établissement du bilan et conditions de révision du contrat.',
-                { size: 22, color: MODEL_BLUE },
+                { size: 22, color: theme.listHex },
               ),
             ],
           }),
@@ -963,23 +1351,32 @@ export async function buildMissionLetterDocx(
           new Paragraph({
             alignment: AlignmentType.CENTER,
             spacing: { after: 200 },
-            children: [run('CONDITIONS GÉNÉRALES', { bold: true, size: 24 })],
+            children: [run('CONDITIONS GÉNÉRALES', { bold: true, size: 24, color: theme.headingHex })],
           }),
-          ...meta.clauses.flatMap((clause) => [
-            new Paragraph({
-              spacing: { before: 120, after: 40 },
-              keepNext: true,
-              children: [run(clause.title, { bold: true, size: 21 })],
-            }),
-            ...clause.paragraphs.map(
-              (p) =>
+          ...(/<\/?(?:b|strong|i|em|u|h[1-4]|p|div|ul|ol|li|br)\b/i.test(String(letter.general_conditions || ''))
+            ? buildDocxRichBlocks(
+                String(letter.general_conditions)
+                  .replace(/\{\{CABINET\}\}/g, meta.cabinetName)
+                  .replace(/\{\{CLIENT\}\}/g, meta.clientFull)
+                  .replace(/\{\{DATE\}\}/g, meta.formattedDate),
+                run,
+                { defaultAsBullets: false, textColor: '000000', headingColor: theme.headingHex },
+              )
+            : meta.clauses.flatMap((clause) => [
                 new Paragraph({
-                  alignment: AlignmentType.JUSTIFIED,
-                  spacing: { after: 70 },
-                  children: [run(p, { size: 20 })],
+                  spacing: { before: 120, after: 40 },
+                  keepNext: true,
+                  children: [run(clause.title, { bold: true, size: 21, color: theme.headingHex })],
                 }),
-            ),
-          ]),
+                ...clause.paragraphs.map(
+                  (p) =>
+                    new Paragraph({
+                      alignment: AlignmentType.JUSTIFIED,
+                      spacing: { after: 70 },
+                      children: [run(p, { size: 20 })],
+                    }),
+                ),
+              ])),
 
           new Paragraph({
             spacing: { before: 220, after: 60 },
@@ -1172,12 +1569,20 @@ function pdfSafe(input: string | null | undefined): string {
 
 export async function buildMissionLetterPdf(
   letter: any,
-  logo?: LogoAsset,
+  logoOrMedia?: LogoAsset | MissionLetterMedia,
 ): Promise<Buffer> {
   const meta = getLetterMeta(letter);
-  const logoInfo = getLogoInfo(logo);
+  const theme = getLetterTheme(letter);
+  const bundle = normalizeMediaBundle(logoOrMedia);
+  const logoInfo = getLogoInfo(bundle.cabinetLogo);
+  const clientLogoInfo = getLogoInfo(bundle.clientLogo);
+  const clientImagesInfo = bundle.clientImages
+    .map((img) => getLogoInfo(img))
+    .filter((x): x is NonNullable<ReturnType<typeof getLogoInfo>> => !!x);
   const black = '#000000';
   const grayMuted = '#444444';
+  const headingColor = `#${theme.headingHex}`;
+  const modelBlue = `#${theme.listHex}`;
 
   return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
@@ -1189,6 +1594,18 @@ export async function buildMissionLetterPdf(
         Author: pdfSafe(meta.cabinetName),
       },
     });
+
+    // Dynamic font family & font size mapping for the entire PDF
+    const origFont = doc.font.bind(doc);
+    const origFontSize = doc.fontSize.bind(doc);
+    doc.font = ((src: any, ...rest: any[]) => {
+      if (src === 'Times-Roman') return origFont(theme.pdfFont.regular, ...rest);
+      if (src === 'Times-Bold') return origFont(theme.pdfFont.bold, ...rest);
+      if (src === 'Times-Italic') return origFont(theme.pdfFont.italic, ...rest);
+      if (src === 'Times-BoldItalic') return origFont(theme.pdfFont.boldItalic, ...rest);
+      return origFont(src, ...rest);
+    }) as any;
+    doc.fontSize = ((sz: number) => origFontSize(Math.max(8, sz + theme.pdfSizeDelta))) as any;
 
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -1209,19 +1626,19 @@ export async function buildMissionLetterPdf(
       ensureSpace(36);
       doc.moveDown(0.7);
       doc
-        .fillColor(black)
+        .fillColor(headingColor)
         .font('Times-Bold')
         .fontSize(11)
         .text(pdfSafe(`${roman}.  ${title.toUpperCase()}`), leftX, doc.y, { width: contentWidth });
       doc.moveDown(0.45);
-      doc.font('Times-Roman').fontSize(11);
+      doc.fillColor(black).font('Times-Roman').fontSize(11);
     };
 
     const drawSubHeading = (code: string, title: string) => {
       ensureSpace(32);
       doc.moveDown(0.5);
       doc
-        .fillColor(black)
+        .fillColor(headingColor)
         .font('Times-Roman')
         .fontSize(9.5)
         .text(pdfSafe(`${code}. `), leftX, doc.y, { continued: true, width: contentWidth })
@@ -1229,46 +1646,90 @@ export async function buildMissionLetterPdf(
         .fontSize(11)
         .text(pdfSafe(title));
       doc.moveDown(0.3);
-      doc.font('Times-Roman').fontSize(11);
+      doc.fillColor(black).font('Times-Roman').fontSize(11);
     };
 
-    const modelBlue = `#${MODEL_BLUE}`;
+    const drawPdfRichBlocks = (
+      rawText: string,
+      opts: { defaultAsBullets?: boolean; textColor?: string; headingColor?: string } = {},
+    ) => {
+      const textColor = opts.textColor ?? black;
+      const headCol = opts.headingColor ?? headingColor;
+      const blocks = parseRichBlocks(rawText, !!opts.defaultAsBullets);
 
-    const drawDashList = (rawText: string, textColor = black) => {
-      const items = String(rawText || '')
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-      for (const raw of items) {
-        const { lead, rest } = parseBulletItem(raw);
-        ensureSpace(24);
-        const startY = doc.y;
-        doc.fillColor(black).font('Times-Roman').fontSize(11);
-        doc.text('-', leftX + 20, startY, { width: 12 });
-        doc.fillColor(textColor);
-        if (lead) {
-          doc
-            .font('Times-Bold')
-            .text(pdfSafe(`${lead} : `), leftX + 32, startY, {
-              width: contentWidth - 32,
-              align: 'justify',
-              lineGap: 2,
-              continued: true,
-            })
-            .font('Times-Roman')
-            .text(pdfSafe(rest), { align: 'justify', lineGap: 2 });
-        } else {
-          doc.font('Times-Roman').text(pdfSafe(rest), leftX + 32, startY, {
-            width: contentWidth - 32,
-            align: 'justify',
+      const pickFont = (s: RichSpan, forceBold = false) => {
+        const b = forceBold || !!s.bold;
+        const it = !!s.italic;
+        if (b && it) return 'Times-BoldItalic';
+        if (b) return 'Times-Bold';
+        if (it) return 'Times-Italic';
+        return 'Times-Roman';
+      };
+
+      const renderSpans = (
+        spans: RichSpan[],
+        x: number,
+        y: number,
+        width: number,
+        size: number,
+        color: string,
+        align: 'left' | 'justify',
+        forceBold = false,
+      ) => {
+        doc.fillColor(color).fontSize(size);
+        for (let i = 0; i < spans.length; i++) {
+          const sp = spans[i];
+          const isLast = i === spans.length - 1;
+          doc.font(pickFont(sp, forceBold));
+          const textOpts: any = {
+            width,
+            align,
             lineGap: 2,
-          });
+            underline: !!sp.underline,
+            continued: !isLast,
+          };
+          if (i === 0) {
+            doc.text(pdfSafe(sp.text), x, y, textOpts);
+          } else {
+            doc.text(pdfSafe(sp.text), textOpts);
+          }
         }
-        doc.fillColor(black);
-        doc.x = leftX;
-        doc.moveDown(0.35);
+        doc.fillColor(black).font('Times-Roman').fontSize(11);
+      };
+
+      for (const b of blocks) {
+        if (!b.spans.length) continue;
+        if (b.type === 'h1') {
+          ensureSpace(28);
+          doc.moveDown(0.35);
+          renderSpans(b.spans, leftX, doc.y, contentWidth, 12.5, headCol, 'left', true);
+          doc.x = leftX;
+          doc.moveDown(0.25);
+        } else if (b.type === 'h2') {
+          ensureSpace(24);
+          doc.moveDown(0.25);
+          renderSpans(b.spans, leftX, doc.y, contentWidth, 11.5, headCol, 'left', true);
+          doc.x = leftX;
+          doc.moveDown(0.2);
+        } else if (b.type === 'li') {
+          ensureSpace(24);
+          const startY = doc.y;
+          doc.fillColor(black).font('Times-Roman').fontSize(11);
+          doc.text('-', leftX + 20, startY, { width: 12 });
+          renderSpans(b.spans, leftX + 32, startY, contentWidth - 32, 11, textColor, 'justify', false);
+          doc.x = leftX;
+          doc.moveDown(0.35);
+        } else {
+          ensureSpace(20);
+          renderSpans(b.spans, leftX, doc.y, contentWidth, 11, textColor, 'justify', false);
+          doc.x = leftX;
+          doc.moveDown(0.35);
+        }
       }
     };
+
+    const drawDashList = (rawText: string, textColor = black) =>
+      drawPdfRichBlocks(rawText, { defaultAsBullets: true, textColor, headingColor });
 
     /* --- PAGE 1 : PAGE DE GARDE (LOGO EN HAUT À GAUCHE + ENCADRÉ FIDÈLE AU MODÈLE) --- */
     if (logoInfo) {
@@ -1292,25 +1753,39 @@ export async function buildMissionLetterPdf(
         });
     }
 
-    const boxTop = 260;
+    const hasGallery = clientImagesInfo.length > 0;
+    const clientLogoDimPdf = clientLogoInfo
+      ? fitDimensions(clientLogoInfo.width, clientLogoInfo.height, 160, 66)
+      : null;
+    const boxTop = hasGallery ? 190 : 250;
     const boxPad = 18;
-    const boxHeight = meta.clientSubtitle ? 128 : 104;
+    let boxHeight = meta.clientSubtitle ? 128 : 104;
+    if (clientLogoDimPdf) boxHeight += clientLogoDimPdf.height + 20;
+
     doc
       .save()
       .rect(leftX, boxTop, contentWidth, boxHeight)
-      .strokeColor('#BFBFBF')
+      .strokeColor(`#${theme.coverBorderHex}`)
       .lineWidth(0.9)
       .stroke()
       .restore();
+    if (theme.letterStyle === 'modern') {
+      doc
+        .save()
+        .rect(leftX, boxTop, 4, boxHeight)
+        .fill(`#${theme.coverBorderHex}`)
+        .restore();
+    }
 
     doc
-      .fillColor(black)
+      .fillColor(headingColor)
       .font('Times-Bold')
       .fontSize(15)
       .text(pdfSafe(`Lettre de Mission N° ${letter.reference}`), leftX + boxPad, boxTop + boxPad, {
         width: contentWidth - boxPad * 2,
       });
     doc
+      .fillColor(black)
       .moveDown(0.5)
       .font('Times-Bold')
       .fontSize(12.5)
@@ -1328,6 +1803,44 @@ export async function buildMissionLetterPdf(
         .text(pdfSafe(meta.clientSubtitle), leftX + boxPad, doc.y, {
           width: contentWidth - boxPad * 2,
         });
+    }
+    if (clientLogoInfo && clientLogoDimPdf) {
+      const cLogoY = doc.y + 10;
+      try {
+        doc.image(clientLogoInfo.buffer, leftX + boxPad, cLogoY, {
+          width: clientLogoDimPdf.width,
+          height: clientLogoDimPdf.height,
+        });
+      } catch {
+        // ignore
+      }
+    }
+
+    if (hasGallery) {
+      const galleryTop = boxTop + boxHeight + 34;
+      const gap = 12;
+      const count = clientImagesInfo.length;
+      const slotW = (contentWidth - gap * (count - 1)) / count;
+      const slotH = 124;
+      for (let idx = 0; idx < count; idx++) {
+        const img = clientImagesInfo[idx];
+        const sx = leftX + idx * (slotW + gap);
+        doc
+          .save()
+          .rect(sx, galleryTop, slotW, slotH)
+          .strokeColor('#D9D9D9')
+          .lineWidth(0.7)
+          .stroke()
+          .restore();
+        const dim = fitDimensions(img.width, img.height, slotW - 10, slotH - 10);
+        const ix = sx + (slotW - dim.width) / 2;
+        const iy = galleryTop + (slotH - dim.height) / 2;
+        try {
+          doc.image(img.buffer, ix, iy, { width: dim.width, height: dim.height });
+        } catch {
+          // ignore
+        }
+      }
     }
 
     doc
@@ -1378,15 +1891,11 @@ export async function buildMissionLetterPdf(
     if (letter.activity_description || letter.client_address) {
       drawSectionHeading('I', 'VOTRE ENTREPRISE');
       if (letter.activity_description) {
-        for (const line of String(letter.activity_description).split('\n').filter((l) => l.trim())) {
-          ensureSpace(18);
-          doc.text(pdfSafe(line.trim()), leftX, doc.y, {
-            width: contentWidth,
-            align: 'justify',
-            lineGap: 2,
-          });
-          doc.moveDown(0.35);
-        }
+        drawPdfRichBlocks(String(letter.activity_description), {
+          defaultAsBullets: false,
+          textColor: black,
+          headingColor,
+        });
       }
       if (letter.client_address) {
         doc
@@ -1497,13 +2006,15 @@ export async function buildMissionLetterPdf(
     const drawTableHeader = () => {
       ensureSpace(24);
       const y = doc.y;
-      drawCellBorders(leftX, y, col1W, 20);
-      drawCellBorders(leftX + col1W, y, col2W, 20);
-      drawCellBorders(leftX + col1W + col2W, y, col3W, 20);
-      doc.fillColor(black).font('Times-Bold').fontSize(9.5);
+      const headFill = theme.tableHeaderFill ? `#${theme.tableHeaderFill}` : undefined;
+      drawCellBorders(leftX, y, col1W, 20, headFill);
+      drawCellBorders(leftX + col1W, y, col2W, 20, headFill);
+      drawCellBorders(leftX + col1W + col2W, y, col3W, 20, headFill);
+      doc.fillColor(headingColor).font('Times-Bold').fontSize(9.5);
       doc.text('Rubriques', leftX + 4, y + 5, { width: col1W - 8, align: 'center' });
       doc.text('Mensuel', leftX + col1W + 4, y + 5, { width: col2W - 8, align: 'center' });
       doc.text('Annuel', leftX + col1W + col2W + 4, y + 5, { width: col3W - 8, align: 'center' });
+      doc.fillColor(black);
       doc.y = y + 20;
     };
 
@@ -1611,27 +2122,37 @@ export async function buildMissionLetterPdf(
     /* --- CONDITIONS GÉNÉRALES --- */
     doc.addPage();
     doc
-      .fillColor(black)
+      .fillColor(headingColor)
       .font('Times-Bold')
       .fontSize(12)
       .text('CONDITIONS GÉNÉRALES', leftX, doc.y, { width: contentWidth, align: 'center' });
-    doc.moveDown(0.8);
+    doc.fillColor(black).moveDown(0.8);
 
-    for (const clause of meta.clauses) {
-      ensureSpace(44);
-      doc
-        .fillColor(black)
-        .font('Times-Bold')
-        .fontSize(10.5)
-        .text(pdfSafe(clause.title), leftX, doc.y, { width: contentWidth });
-      doc.moveDown(0.15);
-      doc.font('Times-Roman').fontSize(10);
-      for (const p of clause.paragraphs) {
-        ensureSpace(22);
-        doc.text(pdfSafe(p), leftX, doc.y, { width: contentWidth, align: 'justify', lineGap: 1.5 });
+    if (/<\/?(?:b|strong|i|em|u|h[1-4]|p|div|ul|ol|li|br)\b/i.test(String(letter.general_conditions || ''))) {
+      drawPdfRichBlocks(
+        String(letter.general_conditions)
+          .replace(/\{\{CABINET\}\}/g, meta.cabinetName)
+          .replace(/\{\{CLIENT\}\}/g, meta.clientFull)
+          .replace(/\{\{DATE\}\}/g, meta.formattedDate),
+        { defaultAsBullets: false, textColor: black, headingColor },
+      );
+    } else {
+      for (const clause of meta.clauses) {
+        ensureSpace(44);
+        doc
+          .fillColor(headingColor)
+          .font('Times-Bold')
+          .fontSize(10.5)
+          .text(pdfSafe(clause.title), leftX, doc.y, { width: contentWidth });
+        doc.moveDown(0.15);
+        doc.fillColor(black).font('Times-Roman').fontSize(10);
+        for (const p of clause.paragraphs) {
+          ensureSpace(22);
+          doc.text(pdfSafe(p), leftX, doc.y, { width: contentWidth, align: 'justify', lineGap: 1.5 });
+          doc.moveDown(0.25);
+        }
         doc.moveDown(0.25);
       }
-      doc.moveDown(0.25);
     }
 
     ensureSpace(145);

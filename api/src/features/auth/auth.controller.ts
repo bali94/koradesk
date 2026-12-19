@@ -1,10 +1,14 @@
 import { SessionRequest } from '../../core/request.types';
-import { Body, Controller, Get, Post, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { SessionGuard } from '../../core/guards';
 import { AuthService } from './auth.service';
 @Controller('auth')
 export class AuthController {
   constructor(private readonly service: AuthService) {}
+  @Get('tenant-branding')
+  async tenantBranding(@Query('slug') slug: string) {
+    return this.service.tenantBranding(slug);
+  }
   @Post('login')
   async login(
     @Body()
@@ -15,6 +19,28 @@ export class AuthController {
     res: any,
   ) {
     return this.service.login(body, res);
+  }
+  @Post('2fa/verify-login')
+  async verifyLogin2fa(
+    @Body() body: any,
+    @Res({ passthrough: true }) res: any,
+  ) {
+    return this.service.verifyLogin2fa(body, res);
+  }
+  @Post('2fa/setup')
+  @UseGuards(SessionGuard)
+  async setup2fa(@Req() req: SessionRequest) {
+    return this.service.setup2fa(req);
+  }
+  @Post('2fa/enable')
+  @UseGuards(SessionGuard)
+  async enable2fa(@Req() req: SessionRequest, @Body() body: any) {
+    return this.service.enable2fa(req, body);
+  }
+  @Post('2fa/disable')
+  @UseGuards(SessionGuard)
+  async disable2fa(@Req() req: SessionRequest, @Body() body: any) {
+    return this.service.disable2fa(req, body);
   }
   @Post('logout')
   @UseGuards(SessionGuard)

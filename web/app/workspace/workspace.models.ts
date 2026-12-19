@@ -1,6 +1,28 @@
 export type Role = 'admin' | 'manager' | 'member' | 'requester';
-export type User = { id: string; name: string; email: string; is_operator: boolean };
-export type Member = { id: string; name: string; role: Role };
+export type User = {
+  id: string;
+  name: string;
+  email: string;
+  is_operator: boolean;
+  totp_enabled?: boolean;
+};
+export type Member = {
+  id: string;
+  name: string;
+  email?: string;
+  role: Role;
+  totp_enabled?: boolean;
+};
+export type TenantBranding = {
+  found: boolean;
+  organisation_id?: string;
+  slug?: string;
+  name?: string;
+  title?: string;
+  sector?: string;
+  logo_url?: string;
+  primary_color?: string;
+};
 export type Comment = {
   id: string;
   user_id: string;
@@ -34,6 +56,7 @@ export type Org = {
   name: string;
   role: Role;
   sector: string;
+  slug?: string | null;
 };
 export type TimeEntry = {
   id: string;

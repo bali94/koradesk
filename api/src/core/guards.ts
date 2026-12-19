@@ -30,7 +30,7 @@ export class SessionGuard implements CanActivate {
     if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token))
       throw new UnauthorizedException();
     const result = await this.db.query(
-      'SELECT u.id,u.name,u.email,u.is_operator FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()',
+      'SELECT u.id,u.name,u.email,u.is_operator,u.totp_enabled FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()',
       [hash(token)],
     );
     if (!result.rowCount) throw new UnauthorizedException();

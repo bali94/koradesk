@@ -1,10 +1,14 @@
 import { TenantRequest } from '../../core/request.types';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AuditLogger } from '../../core/audit-logger.service';
 import { DatabaseService } from '../../core/database.service';
 import { Context, id, manager, staff, text } from '../../core/security';
 @Injectable()
 export class ProjectService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly audit?: AuditLogger,
+  ) {}
   async list(req: TenantRequest) {
     const c: Context = req.context;
     staff(c);
@@ -32,12 +36,22 @@ export class ProjectService {
   async create(req: TenantRequest, body: any) {
     const c: Context = req.context;
     manager(c);
-    return (
+    const created = (
       await this.db.query('INSERT INTO projects(organisation_id,title) VALUES($1,$2) RETURNING *', [
         c.organisationId,
         text(body.title, 150),
       ])
     ).rows[0];
+    await this.audit?.log({
+      organisationId: c.organisationId,
+      actorId: c.userId,
+      module: 'projects',
+      action: 'project.create',
+      entityType: 'project',
+      entityId: created.id,
+      summary: `Création du projet « ${created.title} »`,
+    });
+    return created;
   }
   async milestones(req: TenantRequest, projectId: string) {
     const c: Context = req.context;

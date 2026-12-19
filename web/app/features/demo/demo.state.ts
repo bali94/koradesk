@@ -140,9 +140,19 @@ export class DemoState {
       (window.navigator as any)?.standalone === true
     );
   }
+  isClientSubdomain(): boolean {
+    if (typeof window === 'undefined') return false;
+    const host = window.location.hostname.toLowerCase();
+    if (!host.endsWith('.koradesk.net')) return false;
+    const sub = host.slice(0, -'.koradesk.net'.length);
+    return !!sub && !sub.includes('.') && sub !== 'www' && sub !== 'app';
+  }
   isAppDomain(): boolean {
     if (typeof window === 'undefined') return false;
-    return window.location.hostname.toLowerCase() === 'app.koradesk.net';
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'app.koradesk.net') return true;
+    const path = window.location.pathname.replace(/\/+$/, '') || '/';
+    return this.isClientSubdomain() && !path.startsWith('/site');
   }
   isPublicSite(): boolean {
     if (typeof window === 'undefined') return false;
@@ -152,6 +162,7 @@ export class DemoState {
     const params = new URLSearchParams(window.location.search);
     if (params.get('site')) return true;
     const host = window.location.hostname.toLowerCase();
+    if (this.isClientSubdomain()) return false;
     if (
       host !== 'koradesk.net' &&
       host !== 'www.koradesk.net' &&

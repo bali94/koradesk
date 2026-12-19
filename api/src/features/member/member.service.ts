@@ -4,18 +4,24 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { AuditLogger } from '../../core/audit-logger.service';
 import { DatabaseService } from '../../core/database.service';
-import { Context, passwordHash, staff, text } from '../../core/security';
+import { Context, id, passwordHash, staff, text } from '../../core/security';
 @Injectable()
 export class MemberService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly audit?: AuditLogger,
+  ) {}
   async list(req: TenantRequest) {
     const c: Context = req.context;
     staff(c);
     return (
       await this.db.query(
-        'SELECT u.id,u.name,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organisation_id=$1 ORDER BY u.name',
+        'SELECT u.id,u.name,u.email,u.totp_enabled,m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organisation_id=$1 ORDER BY u.name',
         [c.organisationId],
       )
     ).rows;
@@ -51,6 +57,15 @@ export class MemberService {
         role,
       ]);
       await client.query('COMMIT');
+      await this.audit?.log({
+        organisationId: c.organisationId,
+        actorId: c.userId,
+        module: 'members',
+        action: 'member.create',
+        entityType: 'user',
+        entityId: user.id,
+        summary: `Ajout du membre « ${name} » (${role})`,
+      });
       return {
         ...user,
         role,
@@ -63,5 +78,30 @@ export class MemberService {
     } finally {
       client.release();
     }
+  }
+
+  async reset2fa(req: TenantRequest, userId: string) {
+    const c: Context = req.context;
+    if (c.role !== 'admin') throw new ForbiddenException('Seul un administrateur peut réinitialiser le 2FA.');
+    const targetId = id(userId);
+    const check = await this.db.query(
+      'SELECT u.id, u.name FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.organisation_id=$1 AND m.user_id=$2',
+      [c.organisationId, targetId],
+    );
+    if (!check.rowCount) throw new NotFoundException('Membre introuvable');
+    await this.db.query(
+      `UPDATE users SET totp_enabled=false, totp_secret=NULL, totp_backup_codes='[]'::jsonb, totp_enabled_at=NULL WHERE id=$1`,
+      [targetId],
+    );
+    await this.audit?.log({
+      organisationId: c.organisationId,
+      actorId: c.userId,
+      module: 'security',
+      action: 'security.2fa_admin_reset',
+      entityType: 'user',
+      entityId: targetId,
+      summary: `Réinitialisation 2FA de « ${check.rows[0].name} » par un administrateur`,
+    });
+    return { ok: true };
   }
 }

@@ -184,6 +184,91 @@
               <span>Sous-titre / Slogan client (page de garde, optionnel)</span>
               <input [value]="draftClientSubtitle" (input)="draftClientSubtitle = $any($event.target).value" placeholder="Ex: Le Promoteur idéal pour votre Projet Immobilier en Côte d’Ivoire" />
             </label>
+
+            <div class="full-width letter-media-style-grid">
+              <div class="letter-media-box">
+                <div class="letter-media-box-title">
+                  <span>🏷️ Logo du client (sous son nom en page de garde)</span>
+                  @if (draftClientLogoUrl) {
+                    <button type="button" class="admin-btn-action danger" (click)="removeClientLogo()">Retirer</button>
+                  }
+                </div>
+                <div class="letter-media-row">
+                  @if (draftClientLogoUrl) {
+                    <img [src]="draftClientLogoUrl" alt="Logo client" class="client-logo-thumb" />
+                  }
+                  <label class="btn small outline" style="margin: 0; cursor: pointer;">
+                    @if (uploadingClientLogo) {
+                      <span class="kora-spinner kora-spinner-sm"></span> Envoi…
+                    } @else {
+                      {{ draftClientLogoUrl ? 'Changer le logo' : '+ Importer le logo client' }}
+                    }
+                    <input type="file" accept="image/png,image/jpeg" style="display: none;" (change)="onClientLogoSelected($event)" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="letter-media-box">
+                <div class="letter-media-box-title">
+                  <span>🖼️ Photos de l’entreprise cliente (1 à 3 images · page de garde)</span>
+                  <span class="muted" style="font-size: 11.5px;">{{ draftClientImages.length }}/3</span>
+                </div>
+                <div class="client-gallery-row">
+                  @for (img of draftClientImages; track img.id; let i = $index) {
+                    <div class="client-gallery-thumb">
+                      <img [src]="img.url" alt="Photo entreprise client" />
+                      <button type="button" class="thumb-remove-btn" title="Retirer cette image" (click)="removeClientImage(i)">✕</button>
+                    </div>
+                  }
+                  @if (draftClientImages.length < 3) {
+                    <label class="btn small outline" style="margin: 0; cursor: pointer;">
+                      @if (uploadingClientImages) {
+                        <span class="kora-spinner kora-spinner-sm"></span> Envoi…
+                      } @else {
+                        + Ajouter photo(s)
+                      }
+                      <input type="file" accept="image/png,image/jpeg" multiple style="display: none;" (change)="onClientImagesSelected($event)" />
+                    </label>
+                  }
+                </div>
+              </div>
+            </div>
+
+            <div class="full-width letter-style-bar">
+              <label>
+                <span>Police du document</span>
+                <select [value]="draftFontFamily" (change)="draftFontFamily = $any($event.target).value">
+                  @for (f of fontFamilies; track f) {
+                    <option [value]="f">{{ f }}</option>
+                  }
+                </select>
+              </label>
+              <label>
+                <span>Taille du texte</span>
+                <select [value]="draftFontSize" (change)="draftFontSize = +$any($event.target).value">
+                  <option [value]="10">10 pt (Compact)</option>
+                  <option [value]="11">11 pt (Standard)</option>
+                  <option [value]="12">12 pt (Confort)</option>
+                </select>
+              </label>
+              <label>
+                <span>Style visuel</span>
+                <select [value]="draftLetterStyle" (change)="draftLetterStyle = $any($event.target).value">
+                  <option value="classic">Classique (Modèle)</option>
+                  <option value="modern">Moderne Cabinet</option>
+                  <option value="sober">Sobre Noir &amp; Blanc</option>
+                </select>
+              </label>
+              @if (draftLetterStyle !== 'sober') {
+                <label>
+                  <span>Couleur d’accent</span>
+                  <div style="display: flex; align-items: center; gap: 6px;">
+                    <input type="color" [value]="draftAccentColor" (input)="draftAccentColor = $any($event.target).value" style="width: 38px; height: 34px; padding: 2px; cursor: pointer;" />
+                    <button type="button" class="btn small outline" style="padding: 4px 8px; font-size: 11px;" (click)="draftAccentColor = '#2E74B5'">Défaut</button>
+                  </div>
+                </label>
+              }
+            </div>
             <label>
               <span>Nom du dirigeant</span>
               <input [value]="draftDirectorName" (input)="draftDirectorName = $any($event.target).value" placeholder="Ex: Monsieur Koné Moussa" />
@@ -204,85 +289,34 @@
                 }
               </select>
             </label>
-            <label class="full-width">
-              <span>VOTRE ENTREPRISE (présentation)</span>
-              <textarea rows="3" [value]="draftActivityDesc" (input)="draftActivityDesc = $any($event.target).value" placeholder="Ex: Filiale du groupe..., créée en..., activités principales..."></textarea>
-            </label>
-            <div class="full-width" style="margin-top: 4px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
-                <span style="font-size: 13px; font-weight: 600;">
-                  Spécificités sectorielles (liste à puces Word &amp; PDF)
-                </span>
-                <button type="button" class="btn small outline" (click)="addSpecificity()">
-                  + Ajouter un point
-                </button>
-              </div>
-              <div class="muted" style="font-size: 11.5px; margin-bottom: 8px;">
-                Astuce : saisissez <code>Titre : description</code> pour mettre automatiquement le titre en gras dans Word &amp; PDF (appuyez sur Entrée pour ajouter une puce).
-              </div>
-              <div style="display: flex; flex-direction: column; gap: 6px;">
-                @for (item of draftSpecificitiesList; track $index) {
-                  <div style="display: flex; align-items: center; gap: 6px;">
-                    <input
-                      type="text"
-                      style="flex: 1; padding: 6px 10px; font-size: 13px; height: 34px;"
-                      [value]="item"
-                      (input)="updateSpecificity($index, $any($event.target).value)"
-                      (keydown)="onBulletKeydown($event, 'spec', $index)"
-                      placeholder="Ex: Traitement des purges : Inscription à l’actif sur la base des conventions signées…"
-                    />
-                    <button
-                      type="button"
-                      class="admin-btn-action danger"
-                      title="Retirer cette ligne"
-                      (click)="removeSpecificity($index)"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                } @empty {
-                  <div class="muted" style="font-size: 12.5px; font-style: italic;">
-                    Aucune spécificité ajoutée (section masquée dans le document).
-                  </div>
-                }
-              </div>
+            <div class="full-width">
+              <span class="rich-field-label">VOTRE ENTREPRISE (présentation · Gras, Italique, Titres, Listes)</span>
+              <kora-rich-editor
+                [value]="draftActivityDesc"
+                (valueChange)="draftActivityDesc = $event"
+                [minHeight]="82"
+                placeholder="Ex: Filiale du groupe..., créée en..., activités principales..."
+              />
             </div>
 
-            <div class="full-width" style="margin-top: 8px;">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;">
-                <span style="font-size: 13px; font-weight: 600;">
-                  Obligations de contrôle interne et pièces justificatives (liste à puces Word &amp; PDF)
-                </span>
-                <button type="button" class="btn small outline" (click)="addControl()">
-                  + Ajouter une obligation
-                </button>
-              </div>
-              <div style="display: flex; flex-direction: column; gap: 6px;">
-                @for (item of draftControlsList; track $index) {
-                  <div style="display: flex; align-items: center; gap: 6px;">
-                    <input
-                      type="text"
-                      style="flex: 1; padding: 6px 10px; font-size: 13px; height: 34px;"
-                      [value]="item"
-                      (input)="updateControl($index, $any($event.target).value)"
-                      (keydown)="onBulletKeydown($event, 'ctrl', $index)"
-                      placeholder="Ex: Conventions d’aménagement originales signées et enregistrées…"
-                    />
-                    <button
-                      type="button"
-                      class="admin-btn-action danger"
-                      title="Retirer cette ligne"
-                      (click)="removeControl($index)"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                } @empty {
-                  <div class="muted" style="font-size: 12.5px; font-style: italic;">
-                    Aucune obligation ajoutée (section masquée dans le document).
-                  </div>
-                }
-              </div>
+            <div class="full-width" style="margin-top: 4px;">
+              <span class="rich-field-label">Spécificités sectorielles (mise en forme Word &amp; PDF)</span>
+              <kora-rich-editor
+                [value]="draftSpecificitiesHtml"
+                (valueChange)="draftSpecificitiesHtml = $event"
+                [minHeight]="96"
+                placeholder="Saisissez vos spécificités sectorielles (puces, gras, italique, sous-titres)…"
+              />
+            </div>
+
+            <div class="full-width" style="margin-top: 4px;">
+              <span class="rich-field-label">Obligations de contrôle interne et pièces justificatives</span>
+              <kora-rich-editor
+                [value]="draftControlsHtml"
+                (valueChange)="draftControlsHtml = $event"
+                [minHeight]="96"
+                placeholder="Listez les pièces justificatives et obligations de contrôle interne…"
+              />
             </div>
           </div>
 
@@ -362,12 +396,14 @@
               </div>
             </div>
             @if (showGeneralConditions) {
-              <textarea
-                rows="12"
-                style="width: 100%; margin-top: 10px; font-family: inherit; font-size: 13px; line-height: 1.5;"
-                [value]="draftGeneralConditions"
-                (input)="draftGeneralConditions = $any($event.target).value"
-              ></textarea>
+              <div style="margin-top: 10px;">
+                <kora-rich-editor
+                  [value]="draftGeneralConditions"
+                  (valueChange)="draftGeneralConditions = $event"
+                  [minHeight]="200"
+                  placeholder="Conditions générales d’intervention…"
+                />
+              </div>
             }
           </div>
 
@@ -701,6 +737,7 @@
                   <button type="button" class="admin-btn-action" (click)="openFneBatch(b.id, 1)">👁️ Ouvrir</button>
                   <button type="button" class="admin-btn-action primary" (click)="exportFne(b, 'csv')">📥 CSV</button>
                   <button type="button" class="admin-btn-action" (click)="exportFne(b, 'sage')">📥 Sage</button>
+                  <button type="button" class="admin-btn-action" title="Enregistrer en Sage / CSV dans un dossier" (click)="openSaveToFolderModal('fne', b)">🗂️ Dossier</button>
                   @if (vm.canManage) {
                     <button type="button" class="admin-btn-action danger" (click)="deleteFneBatch(b)">🗑️</button>
                   }
@@ -723,9 +760,10 @@
             <h4 style="margin: 0;">
               📋 Détail du lot : {{ selectedFneBatch.dossier_name }} ({{ fneInvoicesTotal }} facture(s))
             </h4>
-            <div style="display: flex; gap: 8px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               <button type="button" class="btn small dark" (click)="exportFne(selectedFneBatch, 'csv')">📥 Exporter Excel / CSV</button>
               <button type="button" class="btn small outline" (click)="exportFne(selectedFneBatch, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
+              <button type="button" class="btn small outline" (click)="openSaveToFolderModal('fne', selectedFneBatch)">🗂️ Enregistrer dans un dossier</button>
             </div>
           </div>
 
@@ -916,6 +954,7 @@
                   <button type="button" class="admin-btn-action" (click)="openBankStatement(s.id)">👁️ Ouvrir</button>
                   <button type="button" class="admin-btn-action primary" (click)="exportBank(s, 'csv')">📥 CSV</button>
                   <button type="button" class="admin-btn-action" (click)="exportBank(s, 'sage')">📥 Sage</button>
+                  <button type="button" class="admin-btn-action" title="Enregistrer en Sage / CSV dans un dossier" (click)="openSaveToFolderModal('bank', s)">🗂️ Dossier</button>
                   @if (vm.canManage) {
                     <button type="button" class="admin-btn-action danger" (click)="deleteBankStatement(s)">🗑️</button>
                   }
@@ -958,6 +997,7 @@
               </label>
               <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'csv')">📥 Export CSV</button>
               <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
+              <button type="button" class="btn small outline" (click)="openSaveToFolderModal('bank', selectedStatement)">🗂️ Enregistrer dans un dossier</button>
             </div>
           </div>
 
@@ -1046,6 +1086,86 @@
           }
         </div>
       }
+    </div>
+  }
+
+  <!-- =====================================================================
+       MODALE : ENREGISTRER EXPORT FNE / BANQUE DANS UN DOSSIER
+       ===================================================================== -->
+  @if (saveFolderModal) {
+    <div class="overlay" (click)="closeSaveToFolderModal()">
+      <div class="modal" style="max-width: 480px;" (click)="$event.stopPropagation()">
+        <div class="panel-heading" style="margin-bottom: 10px;">
+          <h3 style="margin: 0;">🗂️ Enregistrer dans un dossier</h3>
+          <button type="button" class="icon-button" (click)="closeSaveToFolderModal()">×</button>
+        </div>
+        <p class="muted" style="font-size: 13px; margin: 0 0 12px;">
+          {{ saveFolderModal.kind === 'fne' ? 'Lot FNE' : 'Relevé Bancaire' }} :
+          <strong>{{ saveFolderModal.label }}</strong>
+        </p>
+
+        <label style="margin-bottom: 10px;">
+          <span>Format à enregistrer</span>
+          <select
+            [value]="selectedExportFormat"
+            (change)="selectedExportFormat = $any($event.target).value"
+          >
+            <option value="both">⚙️ Les deux — Format Sage 100 (.txt) + Excel / CSV (.csv)</option>
+            <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
+            <option value="csv">📊 Excel / CSV uniquement (.csv)</option>
+          </select>
+        </label>
+
+        <label style="margin-bottom: 10px;">
+          <span>Dossier de destination</span>
+          @if (availableFolders.length) {
+            <select
+              [value]="selectedTargetFolderId"
+              (change)="selectedTargetFolderId = $any($event.target).value"
+            >
+              @for (f of availableFolders; track f.id) {
+                <option [value]="f.id">
+                  📁 {{ f.name }}{{ f.client_name ? ' (' + f.client_name + ')' : '' }}
+                </option>
+              }
+            </select>
+          } @else {
+            <div class="muted" style="font-size: 12.5px; margin-top: 4px;">
+              Aucun dossier encore créé — créez-en un rapidement ci-dessous :
+            </div>
+          }
+        </label>
+
+        <div style="display: flex; gap: 6px; margin-bottom: 14px;">
+          <input
+            type="text"
+            style="flex: 1; padding: 6px 10px; font-size: 12.5px;"
+            [value]="quickNewFolderName"
+            (input)="quickNewFolderName = $any($event.target).value"
+            placeholder="Ou créer un nouveau dossier (ex: DISMA-CI 2026)…"
+          />
+          <button
+            type="button"
+            class="btn small outline"
+            [disabled]="savingToFolder || !quickNewFolderName.trim()"
+            (click)="createQuickFolderForSave()"
+          >
+            + Créer
+          </button>
+        </div>
+
+        <div class="form-actions" style="justify-content: flex-end;">
+          <button type="button" class="btn small outline" (click)="closeSaveToFolderModal()">Annuler</button>
+          <button
+            type="button"
+            class="btn small dark"
+            [disabled]="savingToFolder || !selectedTargetFolderId"
+            (click)="confirmSaveToFolder()"
+          >
+            {{ savingToFolder ? 'Enregistrement…' : '💾 Enregistrer dans le dossier' }}
+          </button>
+        </div>
+      </div>
     </div>
   }
 </div>

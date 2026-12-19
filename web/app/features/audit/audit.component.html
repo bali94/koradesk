@@ -1,0 +1,120 @@
+<div class="website-management accounting-page">
+  @if (error) {
+    <div class="live-alert" role="alert">
+      {{ error }}
+      <button type="button" class="icon-button" (click)="error = ''">×</button>
+    </div>
+  }
+
+  <div class="website-form-card">
+    <div class="panel-heading" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+      <h3 style="margin: 0;">🕒 Historique des modifications &amp; Audit ({{ total }})</h3>
+      <div style="display: flex; gap: 8px;">
+        <button type="button" class="btn small outline" [disabled]="busy" (click)="load(page)">
+          ↻ Actualiser
+        </button>
+        <button type="button" class="btn small dark" [disabled]="busy" (click)="exportCsv()">
+          📥 Exporter CSV
+        </button>
+      </div>
+    </div>
+
+    <div class="letters-toolbar" style="margin-top: 4px;">
+      <div class="letters-search-wrap" style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <input
+          type="search"
+          class="letters-search-input"
+          [value]="query"
+          (input)="onSearch($any($event.target).value)"
+          placeholder="🔍 Rechercher une action, un document, un utilisateur…"
+        />
+        <select
+          style="width: auto; min-width: 190px; padding: 6px 10px; font-size: 13px;"
+          [value]="actorFilter"
+          (change)="actorFilter = $any($event.target).value; load(1)"
+        >
+          <option value="">Tous les utilisateurs</option>
+          @for (a of actors; track a.id) {
+            <option [value]="a.id">{{ a.name }}</option>
+          }
+        </select>
+      </div>
+
+      <div class="letters-status-pills">
+        @for (m of modules; track m.key) {
+          <button
+            type="button"
+            class="letter-filter-pill"
+            [class.active]="moduleFilter === m.key"
+            (click)="selectModule(m.key)"
+          >
+            {{ m.label }}
+          </button>
+        }
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 155px;">Date &amp; Heure</th>
+            <th style="width: 175px;">Utilisateur</th>
+            <th style="width: 125px;">Module</th>
+            <th>Action effectuée</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of items; track item.id) {
+            <tr>
+              <td class="muted" style="white-space: nowrap; font-size: 12.5px;">
+                {{ item.created_at | date: 'dd/MM/yyyy HH:mm:ss' }}
+              </td>
+              <td>
+                <strong>{{ item.actor_name || 'Système' }}</strong>
+                @if (item.actor_email) {
+                  <div class="muted" style="font-size: 11px;">{{ item.actor_email }}</div>
+                }
+              </td>
+              <td>
+                <span class="tag">{{ moduleBadge(item.module) }}</span>
+              </td>
+              <td>
+                <div style="font-weight: 500;">{{ item.summary }}</div>
+                <div class="muted" style="font-size: 11px; font-family: monospace;">{{ item.action }}</div>
+              </td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="4" class="muted" style="text-align: center; padding: 24px;">
+                Aucun événement enregistré pour ce filtre. Toutes les créations, modifications, suppressions, changements d’accès et téléchargements apparaîtront ici.
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    @if (total > pageSize) {
+      <div class="pagination-bar">
+        <button
+          type="button"
+          class="btn small outline"
+          [disabled]="page <= 1 || busy"
+          (click)="load(page - 1)"
+        >
+          ← Précédent
+        </button>
+        <span class="pagination-info">Page {{ page }} / {{ pageCount }} · {{ total }} événements</span>
+        <button
+          type="button"
+          class="btn small outline"
+          [disabled]="page >= pageCount || busy"
+          (click)="load(page + 1)"
+        >
+          Suivant →
+        </button>
+      </div>
+    }
+  </div>
+</div>

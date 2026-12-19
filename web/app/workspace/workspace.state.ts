@@ -10,6 +10,7 @@ import {
   Org,
   Project,
   Subscription,
+  TenantBranding,
   Ticket,
   TimeEntry,
   User,
@@ -48,6 +49,8 @@ export class WorkspaceState {
   orgs: Org[] = [];
   orgId = '';
   view = 'Tickets';
+  tenantBranding: TenantBranding | null = null;
+  showSecurityModal = false;
   selectTab(tab: string) {
     if (!this.tabs.includes(tab)) {
       this.view = this.canManage ? 'Tableau de bord' : 'Tickets';
@@ -134,12 +137,43 @@ export class WorkspaceState {
       (window.navigator as any)?.standalone === true
     );
   }
+  get subdomainSlug(): string {
+    if (typeof window === 'undefined') return '';
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith('.koradesk.net')) {
+      const sub = host.slice(0, -'.koradesk.net'.length);
+      if (sub && !sub.includes('.') && sub !== 'www' && sub !== 'app') return sub;
+    }
+    const qsSlug = new URLSearchParams(window.location.search).get('tenant');
+    if (qsSlug) return qsSlug.toLowerCase().replace(/[^a-z0-9-]/g, '');
+    return '';
+  }
   get isAppDomain(): boolean {
     if (typeof window === 'undefined') return false;
-    return window.location.hostname.toLowerCase() === 'app.koradesk.net';
+    const host = window.location.hostname.toLowerCase();
+    return host === 'app.koradesk.net' || !!this.subdomainSlug;
   }
   get marketingUrl(): string {
     return this.isAppDomain ? 'https://www.koradesk.net' : '/';
+  }
+  get currentOrgSlug(): string {
+    return this.orgs.find((o) => o.id === this.orgId)?.slug || this.website?.slug || '';
+  }
+  get currentClientUrl(): string {
+    const slug = this.currentOrgSlug;
+    return slug ? `https://${slug}.koradesk.net` : '';
+  }
+  copyClientUrl() {
+    const url = this.currentClientUrl;
+    if (!url) return;
+    navigator.clipboard?.writeText(url).then(
+      () => {
+        this.zone.run(() => {
+          this.message = `Lien client copié : ${url}`;
+        });
+      },
+      () => {},
+    );
   }
   tabIcon(tab: string): string {
     switch (tab) {
@@ -151,6 +185,8 @@ export class WorkspaceState {
         return '▦';
       case 'Projets':
         return '📁';
+      case 'Dossiers':
+        return '🗂️';
       case 'Journal':
         return '📝';
       case 'Messagerie':
@@ -163,6 +199,8 @@ export class WorkspaceState {
         return '🌐';
       case 'Cabinet':
         return '💼';
+      case 'Historique':
+        return '🕒';
       case 'Abonnement':
         return '💳';
       case 'Administration':
@@ -205,17 +243,18 @@ export class WorkspaceState {
   }
   get tabs() {
     if (!this.orgId) return [];
-    if (this.role === 'requester') return ['Tickets'];
+    if (this.role === 'requester') return ['Tickets', 'Dossiers'];
     return [
       ...(this.canManage ? ['Tableau de bord'] : []),
       ...(this.isAccountingOrg ? ['Cabinet'] : []),
+      'Dossiers',
       'Tickets',
       'Board',
       'Projets',
       'Journal',
       'Messagerie',
       'Équipe',
-      ...(this.canManage ? ['Catégories', 'Site Vitrine'] : []),
+      ...(this.canManage ? ['Historique', 'Catégories', 'Site Vitrine'] : []),
       ...(this.role === 'admin' ? ['Abonnement'] : []),
     ];
   }
@@ -302,6 +341,17 @@ export class WorkspaceState {
     this.assigneeFilter = '';
   }
   async initialize() {
+    const slug = this.subdomainSlug;
+    if (slug) {
+      this.client
+        .request(`auth/tenant-branding?slug=${encodeURIComponent(slug)}`, '', 'GET')
+        .then((res) => {
+          this.zone.run(() => {
+            if (res?.found) this.tenantBranding = res;
+          });
+        })
+        .catch(() => {});
+    }
     await this.run(async () => {
       try {
         this.user = await this.api('auth/me');
@@ -314,7 +364,12 @@ export class WorkspaceState {
   }
   async loadOrganisations() {
     this.orgs = await this.api('auth/organisations');
-    this.orgId = this.orgs[0]?.id ?? '';
+    const slug = this.subdomainSlug;
+    const matched =
+      (this.tenantBranding?.organisation_id &&
+        this.orgs.find((o) => o.id === this.tenantBranding?.organisation_id)) ||
+      (slug && this.orgs.find((o) => o.slug === slug));
+    this.orgId = matched?.id ?? this.orgs[0]?.id ?? '';
     this.clear();
     if (this.orgId) {
       this.view = this.canManage ? 'Tableau de bord' : 'Tickets';

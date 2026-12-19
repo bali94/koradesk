@@ -1,19 +1,17 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { WorkspaceState } from '../../workspace/workspace.state';
+import {
+  plainBulletsToRichHtml,
+  plainParagraphsToRichHtml,
+  RichEditorComponent,
+} from './rich-editor.component';
 
 type MissionRow = {
   label: string;
   monthly: number;
   annual: number;
 };
-
-function splitLinesToBullets(raw: string | null | undefined): string[] {
-  return String(raw || '')
-    .split('\n')
-    .map((l) => l.trim().replace(/^[•\-\*▪◦–—]+\s*/, '').trim())
-    .filter(Boolean);
-}
 
 const SECTOR_PRESETS: Record<string, { specificities: string; controls: string }> = {
   'Immobilier & Aménagement Foncier': {
@@ -45,7 +43,7 @@ const SECTOR_PRESETS: Record<string, { specificities: string; controls: string }
 @Component({
   selector: 'kora-accounting-page',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, RichEditorComponent],
   templateUrl: './accounting.component.html',
 })
 export class AccountingComponent implements OnInit {
@@ -101,6 +99,23 @@ export class AccountingComponent implements OnInit {
 
   draftClientName = '';
   draftClientSubtitle = '';
+  draftClientLogoMediaId: string | null = null;
+  draftClientLogoUrl = '';
+  uploadingClientLogo = false;
+  draftClientImages: Array<{ id: string; url: string }> = [];
+  uploadingClientImages = false;
+  readonly fontFamilies = [
+    'Times New Roman',
+    'Arial',
+    'Calibri',
+    'Georgia',
+    'Cambria',
+    'Courier New',
+  ];
+  draftFontFamily = 'Times New Roman';
+  draftFontSize = 11;
+  draftLetterStyle: 'classic' | 'modern' | 'sober' = 'classic';
+  draftAccentColor = '#2E74B5';
   draftLegalForm = 'SARL';
   draftClientNcc = '';
   draftClientRccm = '';
@@ -110,10 +125,10 @@ export class AccountingComponent implements OnInit {
   draftSector = 'Immobilier & Aménagement Foncier';
   draftActivityDesc = '';
   draftEffectiveDate = new Date().toISOString().slice(0, 10);
-  draftSpecificitiesList: string[] = splitLinesToBullets(
+  draftSpecificitiesHtml = plainBulletsToRichHtml(
     SECTOR_PRESETS['Immobilier & Aménagement Foncier'].specificities,
   );
-  draftControlsList: string[] = splitLinesToBullets(
+  draftControlsHtml = plainBulletsToRichHtml(
     SECTOR_PRESETS['Immobilier & Aménagement Foncier'].controls,
   );
   draftGeneralConditions = '';
@@ -180,7 +195,9 @@ export class AccountingComponent implements OnInit {
           this.draftLogoMediaId = b.logo_media_id;
           this.draftLogoUrl = b.logo_url || `/api/website/media/${b.logo_media_id}`;
         }
-        this.draftGeneralConditions = b.general_conditions || this.defaultGeneralConditions;
+        this.draftGeneralConditions = plainParagraphsToRichHtml(
+          b.general_conditions || this.defaultGeneralConditions,
+        );
       }
       this.sync();
     } catch {
@@ -219,11 +236,14 @@ export class AccountingComponent implements OnInit {
     this.draftReference = '';
     this.draftClientName = '';
     this.draftClientSubtitle = '';
+    this.draftClientLogoMediaId = null;
+    this.draftClientLogoUrl = '';
+    this.draftClientImages = [];
     this.draftClientNcc = '';
     this.draftClientRccm = '';
     this.draftDirectorName = '';
     if (!this.draftGeneralConditions && this.defaultGeneralConditions) {
-      this.draftGeneralConditions = this.defaultGeneralConditions;
+      this.draftGeneralConditions = plainParagraphsToRichHtml(this.defaultGeneralConditions);
     }
     this.showLetterForm = true;
   }
@@ -280,9 +300,30 @@ export class AccountingComponent implements OnInit {
     this.draftClientAddress = letter.client_address || 'Abidjan, Côte d’Ivoire';
     this.draftDirectorTitle = letter.director_title || 'Président Directeur Général';
     this.draftSector = letter.activity_sector || 'Immobilier & Aménagement Foncier';
-    this.draftActivityDesc = forDuplicate ? '' : letter.activity_description || '';
+    this.draftActivityDesc = forDuplicate
+      ? ''
+      : plainParagraphsToRichHtml(letter.activity_description || '');
     this.draftClientName = forDuplicate ? '' : letter.client_name || '';
     this.draftClientSubtitle = forDuplicate ? '' : letter.client_subtitle || '';
+    this.draftClientLogoMediaId = forDuplicate ? null : letter.client_logo_media_id || null;
+    this.draftClientLogoUrl = this.draftClientLogoMediaId
+      ? `/api/website/media/${this.draftClientLogoMediaId}`
+      : '';
+    const imgIds: string[] =
+      !forDuplicate && Array.isArray(letter.client_image_media_ids)
+        ? letter.client_image_media_ids.slice(0, 3)
+        : [];
+    this.draftClientImages = imgIds.map((mid) => ({
+      id: mid,
+      url: `/api/website/media/${mid}`,
+    }));
+    this.draftFontFamily = letter.font_family || 'Times New Roman';
+    this.draftFontSize = Number(letter.font_size) || 11;
+    this.draftLetterStyle =
+      letter.letter_style === 'modern' || letter.letter_style === 'sober'
+        ? letter.letter_style
+        : 'classic';
+    this.draftAccentColor = letter.accent_color || '#2E74B5';
     this.draftClientNcc = forDuplicate ? '' : letter.client_ncc || '';
     this.draftClientRccm = forDuplicate ? '' : letter.client_rccm || '';
     this.draftDirectorName = forDuplicate ? '' : letter.director_name || '';
@@ -293,9 +334,11 @@ export class AccountingComponent implements OnInit {
         ? new Date().toISOString().slice(0, 10)
         : rawDate;
 
-    this.draftSpecificitiesList = splitLinesToBullets(letter.specificities);
-    this.draftControlsList = splitLinesToBullets(letter.internal_controls);
-    this.draftGeneralConditions = letter.general_conditions || this.defaultGeneralConditions;
+    this.draftSpecificitiesHtml = plainBulletsToRichHtml(letter.specificities);
+    this.draftControlsHtml = plainBulletsToRichHtml(letter.internal_controls);
+    this.draftGeneralConditions = plainParagraphsToRichHtml(
+      letter.general_conditions || this.defaultGeneralConditions,
+    );
     const rows = Array.isArray(letter.missions) ? letter.missions : [];
     this.draftMissions = rows.length
       ? rows.map((m: any) => ({
@@ -307,7 +350,7 @@ export class AccountingComponent implements OnInit {
   }
 
   resetGeneralConditions() {
-    this.draftGeneralConditions = this.defaultGeneralConditions;
+    this.draftGeneralConditions = plainParagraphsToRichHtml(this.defaultGeneralConditions);
   }
 
   onLogoFileSelected(event: Event) {
@@ -315,6 +358,88 @@ export class AccountingComponent implements OnInit {
     const file = input.files?.[0];
     if (file) void this.uploadLogoFile(file);
     input.value = '';
+  }
+
+  onClientLogoSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (file) void this.uploadClientLogo(file);
+    input.value = '';
+  }
+
+  async uploadClientLogo(file: File) {
+    if (!/^image\/(png|jpeg|jpg)$/i.test(file.type) && !/\.(png|jpe?g)$/i.test(file.name)) {
+      this.error = 'Format logo client non supporté : utilisez PNG ou JPG.';
+      this.sync();
+      return;
+    }
+    this.uploadingClientLogo = true;
+    this.error = '';
+    this.sync();
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await this.vm.api('accounting/media', 'POST', fd);
+      this.draftClientLogoMediaId = res.id;
+      this.draftClientLogoUrl = res.url;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de téléverser le logo client.';
+    } finally {
+      this.uploadingClientLogo = false;
+      this.sync();
+    }
+  }
+
+  removeClientLogo() {
+    this.draftClientLogoMediaId = null;
+    this.draftClientLogoUrl = '';
+    this.sync();
+  }
+
+  onClientImagesSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const files = input.files ? Array.from(input.files) : [];
+    input.value = '';
+    if (files.length) void this.uploadClientImages(files);
+  }
+
+  async uploadClientImages(files: File[]) {
+    const remaining = Math.max(0, 3 - this.draftClientImages.length);
+    if (!remaining) {
+      this.error = 'Vous pouvez ajouter au maximum 3 photos de l’entreprise cliente.';
+      this.sync();
+      return;
+    }
+    const valid = files
+      .filter((f) => /^image\/(png|jpeg|jpg)$/i.test(f.type) || /\.(png|jpe?g)$/i.test(f.name))
+      .slice(0, remaining);
+    if (!valid.length) {
+      this.error = 'Sélectionnez des images PNG ou JPG (max 3).';
+      this.sync();
+      return;
+    }
+    this.uploadingClientImages = true;
+    this.error = '';
+    this.sync();
+    try {
+      for (const file of valid) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await this.vm.api('accounting/media', 'POST', fd);
+        this.draftClientImages = [...this.draftClientImages, { id: res.id, url: res.url }].slice(0, 3);
+        this.sync();
+      }
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de téléverser une photo client.';
+    } finally {
+      this.uploadingClientImages = false;
+      this.sync();
+    }
+  }
+
+  removeClientImage(idx: number) {
+    this.draftClientImages = this.draftClientImages.filter((_, i) => i !== idx);
+    this.sync();
   }
 
   onLogoDragOver(event: DragEvent) {
@@ -404,52 +529,8 @@ export class AccountingComponent implements OnInit {
     this.draftSector = sector;
     const preset = SECTOR_PRESETS[sector];
     if (preset) {
-      this.draftSpecificitiesList = splitLinesToBullets(preset.specificities);
-      this.draftControlsList = splitLinesToBullets(preset.controls);
-    }
-  }
-
-  addSpecificity(afterIdx?: number) {
-    if (afterIdx === undefined) {
-      this.draftSpecificitiesList = [...this.draftSpecificitiesList, ''];
-    } else {
-      const next = [...this.draftSpecificitiesList];
-      next.splice(afterIdx + 1, 0, '');
-      this.draftSpecificitiesList = next;
-    }
-  }
-
-  updateSpecificity(idx: number, val: string) {
-    this.draftSpecificitiesList[idx] = val;
-  }
-
-  removeSpecificity(idx: number) {
-    this.draftSpecificitiesList = this.draftSpecificitiesList.filter((_, i) => i !== idx);
-  }
-
-  addControl(afterIdx?: number) {
-    if (afterIdx === undefined) {
-      this.draftControlsList = [...this.draftControlsList, ''];
-    } else {
-      const next = [...this.draftControlsList];
-      next.splice(afterIdx + 1, 0, '');
-      this.draftControlsList = next;
-    }
-  }
-
-  updateControl(idx: number, val: string) {
-    this.draftControlsList[idx] = val;
-  }
-
-  removeControl(idx: number) {
-    this.draftControlsList = this.draftControlsList.filter((_, i) => i !== idx);
-  }
-
-  onBulletKeydown(event: KeyboardEvent, kind: 'spec' | 'ctrl', idx: number) {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      if (kind === 'spec') this.addSpecificity(idx);
-      else this.addControl(idx);
+      this.draftSpecificitiesHtml = plainBulletsToRichHtml(preset.specificities);
+      this.draftControlsHtml = plainBulletsToRichHtml(preset.controls);
     }
   }
 
@@ -538,6 +619,12 @@ export class AccountingComponent implements OnInit {
       signatory_title: this.draftSignatoryTitle,
       signatory_ref: this.draftSignatoryRef,
       logo_media_id: this.draftLogoMediaId,
+      client_logo_media_id: this.draftClientLogoMediaId,
+      client_image_media_ids: this.draftClientImages.map((img) => img.id).slice(0, 3),
+      font_family: this.draftFontFamily,
+      font_size: Number(this.draftFontSize) || 11,
+      letter_style: this.draftLetterStyle,
+      accent_color: this.draftAccentColor || '#2E74B5',
       client_name: this.draftClientName.trim(),
       client_subtitle: this.draftClientSubtitle.trim(),
       legal_form: this.draftLegalForm,
@@ -549,14 +636,8 @@ export class AccountingComponent implements OnInit {
       activity_sector: this.draftSector,
       activity_description: this.draftActivityDesc,
       missions: this.draftMissions.filter((m) => m.label.trim()),
-      specificities: this.draftSpecificitiesList
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .join('\n'),
-      internal_controls: this.draftControlsList
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .join('\n'),
+      specificities: this.draftSpecificitiesHtml,
+      internal_controls: this.draftControlsHtml,
       general_conditions: this.draftGeneralConditions,
       effective_date: this.draftEffectiveDate,
     };
@@ -578,6 +659,9 @@ export class AccountingComponent implements OnInit {
         this.showLetterForm = false;
         this.draftClientName = '';
         this.draftClientSubtitle = '';
+        this.draftClientLogoMediaId = null;
+        this.draftClientLogoUrl = '';
+        this.draftClientImages = [];
         this.draftClientNcc = '';
         this.draftDirectorName = '';
         this.notice = `Lettre de mission N° ${created.reference} générée ! Téléchargez-la en Word (.docx) ou en PDF (.pdf).`;
@@ -1184,6 +1268,95 @@ export class AccountingComponent implements OnInit {
       }
     } finally {
       this.busy = false;
+      this.sync();
+    }
+  }
+
+  /* --- 4. Enregistrer FNE / Relevé Bancaire dans un Dossier --- */
+  saveFolderModal: { kind: 'fne' | 'bank'; id: string; label: string } | null = null;
+  availableFolders: Array<{ id: string; name: string; client_name?: string }> = [];
+  selectedTargetFolderId = '';
+  selectedExportFormat: 'both' | 'sage' | 'csv' = 'both';
+  quickNewFolderName = '';
+  savingToFolder = false;
+
+  async openSaveToFolderModal(kind: 'fne' | 'bank', item: any) {
+    this.error = '';
+    this.notice = '';
+    this.saveFolderModal = {
+      kind,
+      id: item.id,
+      label: item.dossier_name || (kind === 'fne' ? 'Lot FNE' : 'Relevé Bancaire'),
+    };
+    this.selectedExportFormat = 'both';
+    this.quickNewFolderName = '';
+    this.sync();
+    try {
+      const res = await this.vm.api('documents/folders?writableOnly=1');
+      this.availableFolders = res.items || [];
+      if (!this.selectedTargetFolderId && this.availableFolders.length) {
+        this.selectedTargetFolderId = this.availableFolders[0].id;
+      }
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger vos dossiers.';
+    } finally {
+      this.sync();
+    }
+  }
+
+  closeSaveToFolderModal() {
+    this.saveFolderModal = null;
+    this.sync();
+  }
+
+  async createQuickFolderForSave() {
+    const name = this.quickNewFolderName.trim();
+    if (!name) return;
+    this.savingToFolder = true;
+    this.error = '';
+    this.sync();
+    try {
+      const created = await this.vm.api('documents/folders', 'POST', {
+        name,
+        client_name: this.saveFolderModal?.label || '',
+        access_scope: 'all',
+      });
+      this.availableFolders = [created, ...this.availableFolders];
+      this.selectedTargetFolderId = created.id;
+      this.quickNewFolderName = '';
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de créer ce dossier.';
+    } finally {
+      this.savingToFolder = false;
+      this.sync();
+    }
+  }
+
+  async confirmSaveToFolder() {
+    if (!this.saveFolderModal || !this.selectedTargetFolderId) {
+      this.error = 'Sélectionnez ou créez un dossier de destination.';
+      this.sync();
+      return;
+    }
+    this.savingToFolder = true;
+    this.error = '';
+    this.sync();
+    try {
+      const endpoint =
+        this.saveFolderModal.kind === 'fne'
+          ? `accounting/fne/batches/${this.saveFolderModal.id}/save-to-folder`
+          : `accounting/bank/statements/${this.saveFolderModal.id}/save-to-folder`;
+      const res = await this.vm.api(endpoint, 'POST', {
+        folder_id: this.selectedTargetFolderId,
+        format: this.selectedExportFormat,
+      });
+      const count = res?.files?.length || 1;
+      this.notice = `✅ ${count} fichier(s) enregistré(s) dans le dossier « ${res?.folder_name || 'Dossier'} » (onglet 🗂️ Dossiers).`;
+      this.saveFolderModal = null;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’enregistrer dans le dossier.';
+    } finally {
+      this.savingToFolder = false;
       this.sync();
     }
   }

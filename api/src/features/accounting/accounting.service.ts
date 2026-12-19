@@ -2,21 +2,27 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { AuditLogger } from '../../core/audit-logger.service';
 import { DatabaseService } from '../../core/database.service';
 import { TenantRequest } from '../../core/request.types';
 import { id, manager, staff, text } from '../../core/security';
+import { DocumentService } from '../document/document.service';
 import {
   buildMissionLetterDocx,
   buildMissionLetterPdf,
+  buildSageFormatFile,
   DEFAULT_GENERAL_CONDITIONS_TEXT,
   LogoAsset,
+  MissionLetterMedia,
   normalizeBrandHex,
   normalizeNcc,
   parseBankStatementCsv,
   parseBankStatementText,
   parseFneInvoiceText,
   reconcileBankWithLedger,
+  SageMecgEntry,
   suggestBankLedgerAccount,
 } from './accounting.parsers';
 
@@ -57,7 +63,11 @@ function toSagePiece(invoiceNumber: string | undefined | null): string {
 
 @Injectable()
 export class AccountingService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly documents: DocumentService,
+    @Optional() private readonly audit?: AuditLogger,
+  ) {}
 
   /* =====================================================================
    * 1. LETTRES DE MISSION
@@ -66,6 +76,21 @@ export class AccountingService {
     if (!url) return null;
     const m = String(url).match(/\/api\/website\/media\/([0-9a-f-]{36})/i);
     return m ? m[1] : null;
+  }
+
+  private async resolveMediaById(orgId: string, mediaId?: string | null): Promise<LogoAsset> {
+    if (!mediaId) return null;
+    try {
+      const res = await this.db.query(
+        'SELECT data, mime_type FROM website_media WHERE id=$1 AND organisation_id=$2',
+        [id(mediaId), orgId],
+      );
+      const row = res.rows[0];
+      if (!row || !row.data) return null;
+      return { data: row.data, mime_type: row.mime_type || 'image/png' };
+    } catch {
+      return null;
+    }
   }
 
   private async resolveLetterLogo(orgId: string, logoMediaId?: string | null): Promise<LogoAsset> {
@@ -83,18 +108,23 @@ export class AccountingService {
       );
       mediaId = this.extractMediaUuidFromUrl(siteRes.rows[0]?.logo_url);
     }
-    if (!mediaId) return null;
-    try {
-      const res = await this.db.query(
-        'SELECT data, mime_type FROM website_media WHERE id=$1 AND organisation_id=$2',
-        [id(mediaId), orgId],
-      );
-      const row = res.rows[0];
-      if (!row || !row.data) return null;
-      return { data: row.data, mime_type: row.mime_type || 'image/png' };
-    } catch {
-      return null;
-    }
+    return this.resolveMediaById(orgId, mediaId);
+  }
+
+  private async resolveLetterMediaBundle(orgId: string, row: any): Promise<MissionLetterMedia> {
+    const rawIds: string[] = Array.isArray(row.client_image_media_ids)
+      ? row.client_image_media_ids.slice(0, 3)
+      : [];
+    const [cabinetLogo, clientLogo, clientImages] = await Promise.all([
+      this.resolveLetterLogo(orgId, row.logo_media_id),
+      this.resolveMediaById(orgId, row.client_logo_media_id),
+      Promise.all(rawIds.map((mid) => this.resolveMediaById(orgId, mid))),
+    ]);
+    return {
+      cabinetLogo,
+      clientLogo,
+      clientImages: clientImages.filter((x): x is NonNullable<LogoAsset> => !!x),
+    };
   }
 
   async getMissionLetterDefaults(req: TenantRequest) {
@@ -234,6 +264,38 @@ export class AccountingService {
     return { ok: true };
   }
 
+  async uploadLetterMedia(req: TenantRequest, file: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Aucun fichier image reçu.');
+    }
+    const mime = String(file.mimetype || '').toLowerCase();
+    if (!['image/png', 'image/jpeg', 'image/jpg'].includes(mime)) {
+      throw new BadRequestException('Format image non supporté : utilisez PNG ou JPEG.');
+    }
+    if (file.buffer.length > 5242880) {
+      throw new BadRequestException('Image trop volumineuse (max 5 Mo).');
+    }
+    const safeName = String(file.originalname || 'image-client.png').slice(0, 120);
+    const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+    const inserted = (
+      await this.db.query(
+        `INSERT INTO website_media (organisation_id, filename, mime_type, size_bytes, data)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, filename, mime_type, size_bytes`,
+        [orgId, safeName, normalizedMime, file.buffer.length, file.buffer],
+      )
+    ).rows[0];
+    return {
+      id: inserted.id,
+      url: `/api/website/media/${inserted.id}`,
+      filename: inserted.filename,
+      mime_type: inserted.mime_type,
+      size_bytes: inserted.size_bytes,
+    };
+  }
+
   async listMissionLetters(req: TenantRequest, query?: any) {
     staff(req.context);
     const orgId = req.context.organisationId;
@@ -318,10 +380,10 @@ export class AccountingService {
     const directorTitle = optText(body.director_title, 100) || 'Directeur Général';
     const directorName = optText(body.director_name, 120);
     const activitySector = optText(body.activity_sector, 120);
-    const activityDescription = optText(body.activity_description, 2500);
-    const specificities = optText(body.specificities, 5000);
-    const internalControls = optText(body.internal_controls, 5000);
-    const generalConditions = optText(body.general_conditions, 25000);
+    const activityDescription = optText(body.activity_description, 12000);
+    const specificities = optText(body.specificities, 15000);
+    const internalControls = optText(body.internal_controls, 15000);
+    const generalConditions = optText(body.general_conditions, 40000);
     const cabinetNetwork = optText(body.cabinet_network, 120);
     const signatoryName = optText(body.signatory_name, 120);
     const signatoryTitle = optText(body.signatory_title, 120);
@@ -336,6 +398,58 @@ export class AccountingService {
       );
       if (check.rowCount) logoMediaId = validId;
     }
+
+    let clientLogoMediaId: string | null = null;
+    if (body.client_logo_media_id) {
+      const validId = id(String(body.client_logo_media_id));
+      const check = await this.db.query(
+        'SELECT id FROM website_media WHERE id=$1 AND organisation_id=$2',
+        [validId, orgId],
+      );
+      if (check.rowCount) clientLogoMediaId = validId;
+    }
+
+    const rawClientImageIds = Array.isArray(body.client_image_media_ids)
+      ? body.client_image_media_ids.slice(0, 3)
+      : [];
+    const clientImageMediaIds: string[] = [];
+    for (const rawMid of rawClientImageIds) {
+      if (!rawMid) continue;
+      try {
+        const validMid = id(String(rawMid));
+        const check = await this.db.query(
+          'SELECT id FROM website_media WHERE id=$1 AND organisation_id=$2',
+          [validMid, orgId],
+        );
+        if (check.rowCount && !clientImageMediaIds.includes(validMid)) {
+          clientImageMediaIds.push(validMid);
+        }
+      } catch {
+        // ignore invalid uuid
+      }
+    }
+
+    const ALLOWED_FONTS = [
+      'Times New Roman',
+      'Arial',
+      'Calibri',
+      'Georgia',
+      'Cambria',
+      'Courier New',
+    ];
+    const requestedFont = optText(body.font_family, 40);
+    const fontFamily = ALLOWED_FONTS.includes(requestedFont) ? requestedFont : 'Times New Roman';
+    const rawSize = parseInt(String(body.font_size ?? '11'), 10);
+    const fontSize = Number.isFinite(rawSize) ? Math.min(14, Math.max(9, rawSize)) : 11;
+    const requestedStyle = optText(body.letter_style, 20);
+    const letterStyle = ['classic', 'modern', 'sober'].includes(requestedStyle)
+      ? requestedStyle
+      : 'classic';
+    const rawAccent = optText(body.accent_color, 16);
+    const accentColor =
+      rawAccent && /^#?[0-9a-fA-F]{6}$/.test(rawAccent)
+        ? `#${rawAccent.replace('#', '').toUpperCase()}`
+        : '#2E74B5';
 
     let cabinetName = optText(body.cabinet_name, 150);
     if (!cabinetName) {
@@ -380,6 +494,12 @@ export class AccountingService {
       signatoryTitle,
       signatoryRef,
       logoMediaId,
+      clientLogoMediaId,
+      clientImageMediaIds,
+      fontFamily,
+      fontSize,
+      letterStyle,
+      accentColor,
       clientName,
       clientSubtitle,
       legalForm,
@@ -417,12 +537,14 @@ export class AccountingService {
         `INSERT INTO mission_letters (
            organisation_id, reference, cabinet_name, cabinet_network, brand_color,
            signatory_name, signatory_title, signatory_ref, logo_media_id,
+           client_logo_media_id, client_image_media_ids,
+           font_family, font_size, letter_style, accent_color,
            client_name, client_subtitle, legal_form, client_ncc, client_rccm, client_address,
            director_title, director_name, activity_sector, activity_description,
            missions, specificities, internal_controls, general_conditions,
            total_annual, effective_date, status, created_by
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,$22,$23,$24,$25::date,'draft',$26)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26::jsonb,$27,$28,$29,$30,$31::date,'draft',$32)
          RETURNING *`,
         [
           orgId,
@@ -434,6 +556,12 @@ export class AccountingService {
           p.signatoryTitle,
           p.signatoryRef,
           p.logoMediaId,
+          p.clientLogoMediaId,
+          JSON.stringify(p.clientImageMediaIds),
+          p.fontFamily,
+          p.fontSize,
+          p.letterStyle,
+          p.accentColor,
           p.clientName,
           p.clientSubtitle,
           p.legalForm,
@@ -454,6 +582,15 @@ export class AccountingService {
         ],
       )
     ).rows[0];
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'letter.create',
+      entityType: 'mission_letter',
+      entityId: row.id,
+      summary: `Création lettre de mission N° ${row.reference} (${row.client_name})`,
+    });
     return row;
   }
 
@@ -495,25 +632,31 @@ export class AccountingService {
            signatory_title = $6,
            signatory_ref = $7,
            logo_media_id = $8,
-           client_name = $9,
-           client_subtitle = $10,
-           legal_form = $11,
-           client_ncc = $12,
-           client_rccm = $13,
-           client_address = $14,
-           director_title = $15,
-           director_name = $16,
-           activity_sector = $17,
-           activity_description = $18,
-           missions = $19::jsonb,
-           specificities = $20,
-           internal_controls = $21,
-           general_conditions = $22,
-           total_annual = $23,
-           effective_date = $24::date,
-           status = COALESCE($25, status),
+           client_logo_media_id = $9,
+           client_image_media_ids = $10::jsonb,
+           font_family = $11,
+           font_size = $12,
+           letter_style = $13,
+           accent_color = $14,
+           client_name = $15,
+           client_subtitle = $16,
+           legal_form = $17,
+           client_ncc = $18,
+           client_rccm = $19,
+           client_address = $20,
+           director_title = $21,
+           director_name = $22,
+           activity_sector = $23,
+           activity_description = $24,
+           missions = $25::jsonb,
+           specificities = $26,
+           internal_controls = $27,
+           general_conditions = $28,
+           total_annual = $29,
+           effective_date = $30::date,
+           status = COALESCE($31, status),
            updated_at = now()
-       WHERE id = $26 AND organisation_id = $27
+       WHERE id = $32 AND organisation_id = $33
        RETURNING *`,
       [
         reference,
@@ -524,6 +667,12 @@ export class AccountingService {
         p.signatoryTitle,
         p.signatoryRef,
         p.logoMediaId,
+        p.clientLogoMediaId,
+        JSON.stringify(p.clientImageMediaIds),
+        p.fontFamily,
+        p.fontSize,
+        p.letterStyle,
+        p.accentColor,
         p.clientName,
         p.clientSubtitle,
         p.legalForm,
@@ -546,16 +695,34 @@ export class AccountingService {
       ],
     );
     if (!row.rowCount) throw new NotFoundException('Lettre de mission introuvable');
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'letter.update',
+      entityType: 'mission_letter',
+      entityId: validId,
+      summary: `Modification lettre de mission N° ${row.rows[0].reference} (${row.rows[0].client_name})`,
+    });
     return row.rows[0];
   }
 
   async deleteMissionLetter(req: TenantRequest, letterId: string) {
     manager(req.context);
     const res = await this.db.query(
-      'DELETE FROM mission_letters WHERE id=$1 AND organisation_id=$2 RETURNING id',
+      'DELETE FROM mission_letters WHERE id=$1 AND organisation_id=$2 RETURNING id, reference, client_name',
       [id(letterId), req.context.organisationId],
     );
     if (!res.rowCount) throw new NotFoundException('Lettre de mission introuvable');
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'letter.delete',
+      entityType: 'mission_letter',
+      entityId: res.rows[0].id,
+      summary: `Suppression lettre de mission N° ${res.rows[0].reference} (${res.rows[0].client_name})`,
+    });
     return { ok: true };
   }
 
@@ -569,8 +736,8 @@ export class AccountingService {
     ).rows[0];
     if (!row) throw new NotFoundException('Lettre de mission introuvable');
 
-    const logo = await this.resolveLetterLogo(req.context.organisationId, row.logo_media_id);
-    const buffer = await buildMissionLetterDocx(row, logo);
+    const media = await this.resolveLetterMediaBundle(req.context.organisationId, row);
+    const buffer = await buildMissionLetterDocx(row, media);
     const safeClient = String(row.client_name || 'client')
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .slice(0, 40);
@@ -597,8 +764,8 @@ export class AccountingService {
     ).rows[0];
     if (!row) throw new NotFoundException('Lettre de mission introuvable');
 
-    const logo = await this.resolveLetterLogo(req.context.organisationId, row.logo_media_id);
-    const buffer = await buildMissionLetterPdf(row, logo);
+    const media = await this.resolveLetterMediaBundle(req.context.organisationId, row);
+    const buffer = await buildMissionLetterPdf(row, media);
     const safeClient = String(row.client_name || 'client')
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .slice(0, 40);
@@ -913,7 +1080,11 @@ export class AccountingService {
     return { ok: true, batch: updatedBatch.rows[0] || null };
   }
 
-  async exportFneBatch(req: TenantRequest, batchId: string, format: string, res: any) {
+  private async generateFneExportArtifact(
+    req: TenantRequest,
+    batchId: string,
+    format: 'sage' | 'csv',
+  ): Promise<{ buffer: Buffer; filename: string; mimeType: string; dossierName: string; count: number }> {
     staff(req.context);
     const bid = id(batchId);
     const batch = (
@@ -934,41 +1105,32 @@ export class AccountingService {
     ).rows;
 
     const isSage = format === 'sage';
-    const sep = isSage ? '\t' : ';';
-    const headers = isSage
-      ? [
-          'Journal',
-          'DateJJMMAA',
-          'NumPiece',
-          'CompteGeneral',
-          'CompteTiers',
-          'Reference',
-          'Libelle',
-          'Sens',
-          'Montant',
-          'Debit',
-          'Credit',
-          'CodeTaxe',
-        ]
-      : [
-          'Journal',
-          'Date',
-          'CompteGeneral',
-          'CompteTiers',
-          'PieceFNE',
-          'Libelle',
-          'Debit',
-          'Credit',
-          'CodeTVA',
-        ];
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const todaySage = toSageDate(todayIso);
+    const sep = ';';
+    const headers = [
+      'Journal',
+      'Date',
+      'CompteGeneral',
+      'CompteTiers',
+      'PieceFNE',
+      'Libelle',
+      'Debit',
+      'Credit',
+      'CodeTVA',
+    ];
     const rows: string[][] = [];
+    const sageEntries: SageMecgEntry[] = [];
 
     const pushLine = (
       journal: string,
       isoDate: string,
+      pieceSeq: string,
       pieceFne: string,
       compteGen: string,
+      compteGenContrepartie: string,
       compteTiers: string,
+      compteTiersContrepartie: string,
       rawLabel: string,
       debit: number,
       credit: number,
@@ -976,20 +1138,24 @@ export class AccountingService {
     ) => {
       if (isSage) {
         const isDebit = debit > 0;
-        rows.push([
-          toSageText(journal, 6).toUpperCase(),
-          toSageDate(isoDate),
-          toSagePiece(pieceFne),
-          toSageText(compteGen, 13),
-          toSageText(compteTiers, 17),
-          toSageText(pieceFne, 17),
-          toSageText(rawLabel, 35),
-          isDebit ? 'D' : 'C',
-          String(isDebit ? debit : credit),
-          String(debit),
-          String(credit),
-          toSageText(tvaCode, 5),
-        ]);
+        const amount = isDebit ? debit : credit;
+        if (amount <= 0) return;
+        sageEntries.push({
+          journal: toSageText(journal, 6).toUpperCase(),
+          datePiece: toSageDate(isoDate) || todaySage,
+          dateSaisie: todaySage,
+          numPiece: pieceSeq,
+          numFacture: toSagePiece(pieceFne),
+          reference: '',
+          compteGeneral: toSageText(compteGen, 13),
+          compteGeneralContrepartie: toSageText(compteGenContrepartie, 13),
+          compteTiers: toSageText(compteTiers, 17),
+          compteTiersContrepartie: toSageText(compteTiersContrepartie, 17),
+          libelle: toSageText(rawLabel, 35),
+          sens: isDebit ? 0 : 1,
+          montant: amount,
+          codeTaxe: '',
+        });
       } else {
         const dateFr = isoDate ? isoDate.split('-').reverse().join('/') : '';
         rows.push([
@@ -1006,7 +1172,9 @@ export class AccountingService {
       }
     };
 
+    let pieceCounter = 1;
     for (const inv of invoices) {
+      const pieceSeq = String(pieceCounter++);
       const partyName = inv.direction === 'sale' ? inv.client_name : inv.supplier_name;
       const label = `${inv.direction === 'sale' ? 'VTE' : 'ACH'} ${partyName}`.trim();
       const ht = Number(inv.total_ht) || 0;
@@ -1018,42 +1186,90 @@ export class AccountingService {
         rawJrn === 'AC' ? 'ACHT' : rawJrn === 'VE' ? 'VTES' : rawJrn || (inv.direction === 'sale' ? 'VTES' : 'ACHT');
 
       if (inv.direction === 'purchase') {
-        pushLine(journalCode, inv.invoice_date, inv.invoice_number, inv.account_code, '', label, ht, 0, tvaCode);
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '401100', '', inv.third_party_account, '', label, 0, ttc, tvaCode);
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, inv.account_code, '401100', '', inv.third_party_account, label, ht, 0, tvaCode);
         if (tva > 0) {
-          pushLine(journalCode, inv.invoice_date, inv.invoice_number, '445200', '', `TVA ${label}`, tva, 0, tvaCode);
+          pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '445200', '401100', '', inv.third_party_account, `TVA ${label}`, tva, 0, tvaCode);
         }
-        pushLine(journalCode, inv.invoice_date, inv.invoice_number, '401100', inv.third_party_account, label, 0, ttc, tvaCode);
       } else {
         const saleAccount =
           inv.account_code === '701100' && Number(inv.tva_rate) === 0 ? '701101' : inv.account_code;
-        pushLine(journalCode, inv.invoice_date, inv.invoice_number, '411100', inv.third_party_account, label, ttc, 0, tvaCode);
-        pushLine(journalCode, inv.invoice_date, inv.invoice_number, saleAccount, '', label, 0, ht, tvaCode);
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '411100', '', inv.third_party_account, '', label, ttc, 0, tvaCode);
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, saleAccount, '411100', '', inv.third_party_account, label, 0, ht, tvaCode);
         if (tva > 0) {
-          pushLine(journalCode, inv.invoice_date, inv.invoice_number, '443100', '', `TVA ${label}`, 0, tva, tvaCode);
+          pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '443100', '411100', '', inv.third_party_account, `TVA ${label}`, 0, tva, tvaCode);
         }
       }
     }
 
     const safeName = String(batch.dossier_name || 'fne').replace(/[^a-zA-Z0-9_-]+/g, '_');
     if (isSage) {
-      // Sage Ligne 100 v7 expects ANSI/Latin1 without UTF-8 BOM and CRLF line endings
-      const textBody = rows.map((r) => r.join(sep)).join('\r\n') + '\r\n';
-      const filename = `SAGE100v7_FNE_${safeName}.txt`;
-      res.setHeader('Content-Type', 'text/plain; charset=windows-1252');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.send(Buffer.from(textBody, 'latin1'));
-    } else {
-      const content =
-        '\uFEFF' +
-        [
-          headers.join(sep),
-          ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep)),
-        ].join('\r\n');
-      const filename = `ecritures_FNE_${safeName}.csv`;
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.send(content);
+      return {
+        buffer: buildSageFormatFile(sageEntries),
+        filename: `SAGE100v7_FNE_${safeName}.txt`,
+        mimeType: 'text/plain',
+        dossierName: batch.dossier_name || 'Lot FNE',
+        count: invoices.length,
+      };
     }
+    const content =
+      '\uFEFF' +
+      [
+        headers.join(sep),
+        ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep)),
+      ].join('\r\n');
+    return {
+      buffer: Buffer.from(content, 'utf8'),
+      filename: `ecritures_FNE_${safeName}.csv`,
+      mimeType: 'text/csv',
+      dossierName: batch.dossier_name || 'Lot FNE',
+      count: invoices.length,
+    };
+  }
+
+  async exportFneBatch(req: TenantRequest, batchId: string, format: string, res: any) {
+    const mode: 'sage' | 'csv' = format === 'sage' ? 'sage' : 'csv';
+    const art = await this.generateFneExportArtifact(req, batchId, mode);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader(
+      'Content-Type',
+      mode === 'sage' ? 'text/plain; charset=windows-1252' : 'text/csv; charset=utf-8',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${art.filename}"`);
+    res.send(art.buffer);
+  }
+
+  async saveFneBatchToFolder(req: TenantRequest, batchId: string, body: any) {
+    staff(req.context);
+    const folderId = id(body?.folder_id);
+    const fmt = String(body?.format || 'both');
+    const modes: Array<'sage' | 'csv'> =
+      fmt === 'sage' ? ['sage'] : fmt === 'csv' ? ['csv'] : ['sage', 'csv'];
+
+    const saved: any[] = [];
+    let folderName = '';
+    for (const mode of modes) {
+      const art = await this.generateFneExportArtifact(req, batchId, mode);
+      const res = await this.documents.saveGeneratedFileToFolder(req, folderId, {
+        filename: art.filename,
+        mimeType: art.mimeType,
+        data: art.buffer,
+        source: mode === 'sage' ? 'fne_sage' : 'fne_csv',
+        notes: `Export FNE (${art.count} facture(s)) — ${art.dossierName}`,
+      });
+      folderName = res.folder_name;
+      saved.push(res.file);
+    }
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'fne.save_to_folder',
+      entityType: 'document_folder',
+      entityId: folderId,
+      summary: `Archivage FNE (${saved.map((f) => f.filename).join(', ')}) dans le dossier « ${folderName} »`,
+    });
+    return { ok: true, folder_name: folderName, files: saved };
   }
 
   /* =====================================================================
@@ -1188,6 +1404,15 @@ export class AccountingService {
         ],
       )
     ).rows[0];
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'bank.import',
+      entityType: 'bank_statement',
+      entityId: row.id,
+      summary: `Import relevé bancaire « ${row.dossier_name} » (${row.bank_name || 'Banque'})`,
+    });
     return row;
   }
 
@@ -1221,12 +1446,17 @@ export class AccountingService {
     return { ok: true };
   }
 
-  async exportBankStatement(req: TenantRequest, statementId: string, format: string, res: any) {
+  private async generateBankExportArtifact(
+    req: TenantRequest,
+    statementId: string,
+    format: 'sage' | 'csv',
+  ): Promise<{ buffer: Buffer; filename: string; mimeType: string; dossierName: string; count: number }> {
     staff(req.context);
     const stmt = await this.getBankStatement(req, statementId);
     const ops = Array.isArray(stmt.operations) ? stmt.operations : [];
     const isSage = format === 'sage';
-    const sep = isSage ? '\t' : ';';
+    const todaySage = toSageDate(new Date().toISOString().slice(0, 10));
+    const sep = ';';
     const headers = [
       'Journal',
       'Date',
@@ -1238,10 +1468,13 @@ export class AccountingService {
       'Credit',
     ];
     const rows: string[][] = [];
+    const sageEntries: SageMecgEntry[] = [];
     const bankLedgerAccount = suggestBankLedgerAccount(stmt.bank_name);
     const pushBankLine = (
+      pieceSeq: string,
       isoDate: string,
       compte: string,
+      contrepartie: string,
       ref: string,
       chq: string,
       rawLabel: string,
@@ -1250,27 +1483,33 @@ export class AccountingService {
     ) => {
       if (isSage) {
         const isDebit = debit > 0;
-        rows.push([
-          'BQUE',
-          toSageDate(isoDate),
-          toSagePiece(chq || ref),
-          toSageText(compte, 13),
-          '',
-          toSageText(ref, 17),
-          toSageText(rawLabel, 35),
-          isDebit ? 'D' : 'C',
-          String(isDebit ? debit : credit),
-          String(debit),
-          String(credit),
-          '',
-        ]);
+        const amount = isDebit ? debit : credit;
+        if (amount <= 0) return;
+        sageEntries.push({
+          journal: 'BQUE',
+          datePiece: toSageDate(isoDate) || todaySage,
+          dateSaisie: todaySage,
+          numPiece: pieceSeq,
+          numFacture: toSagePiece(chq || ref),
+          reference: toSageText(ref, 17),
+          compteGeneral: toSageText(compte, 13),
+          compteGeneralContrepartie: toSageText(contrepartie, 13),
+          compteTiers: '',
+          compteTiersContrepartie: '',
+          libelle: toSageText(rawLabel, 35),
+          sens: isDebit ? 0 : 1,
+          montant: amount,
+          codeTaxe: '',
+        });
       } else {
         const dateFr = isoDate ? String(isoDate).split('-').reverse().join('/') : '';
         rows.push(['BQUE', dateFr, compte, ref, chq, rawLabel.slice(0, 60), String(debit), String(credit)]);
       }
     };
 
+    let pieceCounter = 1;
     for (const op of ops) {
+      const pieceSeq = String(pieceCounter++);
       const debit = Number(op.debit) || 0;
       const credit = Number(op.credit) || 0;
       const label = String(op.description || '');
@@ -1286,32 +1525,83 @@ export class AccountingService {
               ? '411100'
               : rawAccount;
       if (debit > 0) {
-        pushBankLine(op.date, mappedAccount || '401100', ref, chq, label, debit, 0);
-        pushBankLine(op.date, bankLedgerAccount, ref, chq, label, 0, debit);
+        const target = mappedAccount || '401100';
+        pushBankLine(pieceSeq, op.date, target, bankLedgerAccount, ref, chq, label, debit, 0);
+        pushBankLine(pieceSeq, op.date, bankLedgerAccount, target, ref, chq, label, 0, debit);
       } else if (credit > 0) {
-        pushBankLine(op.date, bankLedgerAccount, ref, chq, label, credit, 0);
-        pushBankLine(op.date, mappedAccount || '411100', ref, chq, label, 0, credit);
+        const target = mappedAccount || '411100';
+        pushBankLine(pieceSeq, op.date, bankLedgerAccount, target, ref, chq, label, credit, 0);
+        pushBankLine(pieceSeq, op.date, target, bankLedgerAccount, ref, chq, label, 0, credit);
       }
     }
 
     const safeName = String(stmt.dossier_name || 'banque').replace(/[^a-zA-Z0-9_-]+/g, '_');
     if (isSage) {
-      const textBody = rows.map((r) => r.join(sep)).join('\r\n') + '\r\n';
-      const filename = `SAGE100v7_BANQUE_${safeName}.txt`;
-      res.setHeader('Content-Type', 'text/plain; charset=windows-1252');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.send(Buffer.from(textBody, 'latin1'));
-    } else {
-      const content =
-        '\uFEFF' +
-        [
-          headers.join(sep),
-          ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep)),
-        ].join('\r\n');
-      const filename = `ecritures_BANQUE_${safeName}.csv`;
-      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.send(content);
+      return {
+        buffer: buildSageFormatFile(sageEntries),
+        filename: `SAGE100v7_BANQUE_${safeName}.txt`,
+        mimeType: 'text/plain',
+        dossierName: stmt.dossier_name || 'Relevé Bancaire',
+        count: ops.length,
+      };
     }
+    const content =
+      '\uFEFF' +
+      [
+        headers.join(sep),
+        ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(sep)),
+      ].join('\r\n');
+    return {
+      buffer: Buffer.from(content, 'utf8'),
+      filename: `ecritures_BANQUE_${safeName}.csv`,
+      mimeType: 'text/csv',
+      dossierName: stmt.dossier_name || 'Relevé Bancaire',
+      count: ops.length,
+    };
+  }
+
+  async exportBankStatement(req: TenantRequest, statementId: string, format: string, res: any) {
+    const mode: 'sage' | 'csv' = format === 'sage' ? 'sage' : 'csv';
+    const art = await this.generateBankExportArtifact(req, statementId, mode);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader(
+      'Content-Type',
+      mode === 'sage' ? 'text/plain; charset=windows-1252' : 'text/csv; charset=utf-8',
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${art.filename}"`);
+    res.send(art.buffer);
+  }
+
+  async saveBankStatementToFolder(req: TenantRequest, statementId: string, body: any) {
+    staff(req.context);
+    const folderId = id(body?.folder_id);
+    const fmt = String(body?.format || 'both');
+    const modes: Array<'sage' | 'csv'> =
+      fmt === 'sage' ? ['sage'] : fmt === 'csv' ? ['csv'] : ['sage', 'csv'];
+
+    const saved: any[] = [];
+    let folderName = '';
+    for (const mode of modes) {
+      const art = await this.generateBankExportArtifact(req, statementId, mode);
+      const res = await this.documents.saveGeneratedFileToFolder(req, folderId, {
+        filename: art.filename,
+        mimeType: art.mimeType,
+        data: art.buffer,
+        source: mode === 'sage' ? 'bank_sage' : 'bank_csv',
+        notes: `Export Relevé Bancaire (${art.count} opération(s)) — ${art.dossierName}`,
+      });
+      folderName = res.folder_name;
+      saved.push(res.file);
+    }
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'bank.save_to_folder',
+      entityType: 'document_folder',
+      entityId: folderId,
+      summary: `Archivage Relevé Bancaire (${saved.map((f) => f.filename).join(', ')}) dans le dossier « ${folderName} »`,
+    });
+    return { ok: true, folder_name: folderName, files: saved };
   }
 }

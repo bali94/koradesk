@@ -53,6 +53,19 @@ export class AccountingController {
     return this.service.removeCabinetLogo(req);
   }
 
+  @Post('media')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 5242880,
+        files: 1,
+      },
+    }),
+  )
+  async uploadLetterMedia(@Req() req: TenantRequest, @UploadedFile() file: any) {
+    return this.service.uploadLetterMedia(req, file);
+  }
+
   @Get('mission-letters')
   async listMissionLetters(@Req() req: TenantRequest, @Query() query: any) {
     return this.service.listMissionLetters(req, query);
@@ -161,6 +174,15 @@ export class AccountingController {
     return this.service.exportFneBatch(req, id, format || 'csv', res);
   }
 
+  @Post('fne/batches/:id/save-to-folder')
+  async saveFneBatchToFolder(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.saveFneBatchToFolder(req, id, body);
+  }
+
   /* --- 3. Relevés Bancaires & Rapprochement --- */
   @Get('bank/statements')
   async listBankStatements(@Req() req: TenantRequest, @Query() query: any) {
@@ -223,5 +245,14 @@ export class AccountingController {
     @Res() res: any,
   ) {
     return this.service.exportBankStatement(req, id, format || 'csv', res);
+  }
+
+  @Post('bank/statements/:id/save-to-folder')
+  async saveBankStatementToFolder(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.saveBankStatementToFolder(req, id, body);
   }
 }

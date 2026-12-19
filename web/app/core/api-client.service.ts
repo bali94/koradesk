@@ -34,10 +34,13 @@ export class ApiClient {
           }),
     });
     const contentType = response.headers?.get?.('content-type') || '';
+    const isJson = contentType.includes('application/json');
     if (
       response.ok &&
+      !isJson &&
       (path.startsWith('chat/files/') ||
-        path.includes('/file') ||
+        /\/file($|\?)/.test(path) ||
+        path.includes('/download') ||
         path.includes('/docx') ||
         path.includes('/pdf') ||
         path.includes('/export') ||

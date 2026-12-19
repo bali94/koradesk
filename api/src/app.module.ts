@@ -15,6 +15,8 @@ import { TicketModule } from './features/ticket/ticket.module';
 import { DevModule } from './features/dev/dev.module';
 import { WebsiteModule } from './features/website/website.module';
 import { AccountingModule } from './features/accounting/accounting.module';
+import { AuditModule } from './features/audit/audit.module';
+import { DocumentModule } from './features/document/document.module';
 @Module({
   imports: [
     CoreModule,
@@ -32,6 +34,8 @@ import { AccountingModule } from './features/accounting/accounting.module';
     MemberModule,
     WebsiteModule,
     AccountingModule,
+    DocumentModule,
+    AuditModule,
     DevModule,
   ],
 })

@@ -183,11 +183,10 @@ export class DemoState {
     const isStandalone = this.isStandalone();
     const isAppHost = this.isAppDomain();
     const isWorkspace = path === '/workspace' || hash === 'workspace' || isStandalone || isAppHost;
-    const isDemo = path === '/demo' || hash === 'demo';
 
     return {
       localWorkspace: __KORA_LOCAL__ && isWorkspace,
-      inApp: !isStandalone && !isAppHost && isDemo,
+      inApp: false,
     };
   }
   localWorkspace = false;
@@ -556,8 +555,6 @@ export class DemoState {
       if (location.pathname !== '/workspace') {
         history.replaceState(null, '', '/workspace');
       }
-    } else if (location.hash === '#demo') {
-      history.replaceState(null, '', '/demo');
     } else if (location.hash === '#workspace') {
       history.replaceState(null, '', '/workspace');
     }

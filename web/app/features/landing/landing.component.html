@@ -8,11 +8,8 @@
     <a (click)="scrollTo('contact')" style="cursor: pointer;">Offre sur mesure</a>
   </nav>
   <div class="site-nav-actions">
-    @if (vm.localEnabled) {
-      <a class="btn small" href="/workspace" (click)="$event.preventDefault(); vm.openWorkspace()">Espace Entreprise</a>
-    }
-    <button class="btn dark small" (click)="vm.openApp()">Explorer la démo <span>↗</span></button>
-    <a class="btn whatsapp small" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
+    <button class="btn dark small" (click)="scrollTo('contact')">Demander un devis</button>
+    <a class="btn whatsapp small" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp</a>
   </div>
 </header>
 <main>
@@ -28,9 +25,8 @@
         responsables, la messagerie instantanée d’équipe et le suivi du temps dans un même espace fluide.
       </p>
       <div class="hero-actions">
-        <button class="btn dark" (click)="vm.openApp()">Tester la démo en direct <span>↗</span></button>
         <a class="btn whatsapp" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
-        <button class="text-link" (click)="scrollTo('contact')">Demander un devis <span>↓</span></button>
+        <button class="btn dark" (click)="scrollTo('contact')">Demander un devis <span>↓</span></button>
       </div>
       <div class="hero-notes">
         <span>Pointage Arrivée / Départ</span><span>Temps Projets & Employés</span><span>Synthèses Mois & An</span><span>Chat Teams</span>
@@ -39,7 +35,7 @@
     <div class="hero-preview">
       <div class="preview-top">
         <span class="mini-brand">K<span>KoraDesk</span></span
-        ><button class="preview-demo" (click)="vm.openApp()" title="Lancer la démonstration interactive" style="background: none; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: inherit; padding: 3px 10px; cursor: pointer; font-size: 11px; font-weight: 600;">DÉMO EN DIRECT ↗</button><span class="avatar">AK</span>
+        ><span class="preview-demo">APERÇU DE LA PLATEFORME</span><span class="avatar">AK</span>
       </div>
       <div class="preview-body">
         <aside class="preview-side">
@@ -235,9 +231,9 @@
       </p>
       <button
         class="text-link"
-        (click)="scrollTo('tarifs')"
+        (click)="scrollTo('contact')"
       >
-        Découvrir nos forfaits adaptés <span>↓</span>
+        Découvrir nos offres sur mesure <span>↓</span>
       </button>
     </article>
   </section>
@@ -265,30 +261,19 @@
               <li>✓ {{ f }}</li>
             }
           </ul>
-          <div style="display: flex; flex-direction: column; gap: 10px; width: 100%;">
-            <a
-              class="btn whatsapp"
-              href="https://wa.me/2250701006853"
-              target="_blank"
-              rel="noopener"
-              style="width: 100%;"
-            >
-              💬 WhatsApp : 07 01 00 68 53 <span>↗</span>
-            </a>
-            <a
-              class="btn dark"
-              [href]="'mailto:contact@koradesk.net?subject=Demande%20de%20devis%20KoraDesk%20-%20' + p.name"
-              style="width: 100%;"
-            >
-              ✉️ contact&#64;koradesk.net <span>↗</span>
-            </a>
-            <a
-              href="tel:+2250701006853"
-              style="text-align: center; font-size: 13px; font-weight: 600; color: inherit; opacity: 0.85;"
-            >
-              📞 Appeler : +225 07 01 00 68 53
-            </a>
-          </div>
+          <a
+            class="btn"
+            [class.dark]="p.name !== 'Cabinets & PME Structurées'"
+            [style.background]="p.name === 'Cabinets & PME Structurées' ? '#ffffff' : null"
+            [style.color]="p.name === 'Cabinets & PME Structurées' ? '#0284c7' : null"
+            [style.border-color]="p.name === 'Cabinets & PME Structurées' ? '#ffffff' : null"
+            [href]="'https://wa.me/2250701006853?text=Bonjour%20Commit%20Solutions%2C%20je%20souhaite%20un%20devis%20KoraDesk%20pour%20' + p.name"
+            target="_blank"
+            rel="noopener"
+            style="width: 100%;"
+          >
+            Demander un devis <span>↗</span>
+          </a>
         </article>
       }
     </div>
@@ -297,7 +282,6 @@
     <span class="eyebrow">UNE ÉQUIPE. UN CAP COMMUN.</span>
     <h2>Passez à la vitesse supérieure.<br />Équipez votre entreprise.</h2>
     <div class="closing-actions" style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;">
-      <button class="btn" style="background: white; color: var(--primary); font-weight: 700;" (click)="vm.openApp()">⚡ Tester la démo interactive <span>↗</span></button>
       <a class="btn whatsapp" href="https://wa.me/2250701006853" target="_blank" rel="noopener">💬 WhatsApp : 07 01 00 68 53</a>
       <a class="btn" style="background: rgba(255,255,255,0.16); color: white; border-color: rgba(255,255,255,0.4);" href="mailto:contact@koradesk.net">✉️ contact&#64;koradesk.net</a>
       <a class="btn" style="background: rgba(255,255,255,0.16); color: white; border-color: rgba(255,255,255,0.4);" href="tel:+2250701006853">📞 +225 07 01 00 68 53</a>

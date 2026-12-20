@@ -790,20 +790,41 @@ export class AccountingComponent implements OnInit {
     this.fneDragOver = false;
   }
 
+  private isSupportedFneFile(f: File): boolean {
+    return (
+      /\.(pdf|zip|xlsx|xls|csv|json|xml|txt)$/i.test(f.name) ||
+      f.type === 'application/pdf' ||
+      f.type.includes('zip') ||
+      f.type.includes('spreadsheet') ||
+      f.type.includes('excel') ||
+      f.type.includes('csv') ||
+      f.type.includes('json') ||
+      f.type.includes('xml')
+    );
+  }
+
+  fneFileIcon(filename: string): string {
+    const lower = String(filename || '').toLowerCase();
+    if (lower.endsWith('.zip')) return '🗜️';
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) return '📊';
+    if (lower.endsWith('.csv') || lower.endsWith('.txt')) return '📋';
+    if (lower.endsWith('.json') || lower.endsWith('.xml')) return '🧩';
+    return '📄';
+  }
+
   onFneDrop(event: DragEvent) {
     event.preventDefault();
     event.stopPropagation();
     this.fneDragOver = false;
     const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
-    const pdfs = files.filter(
-      (f) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name),
-    );
-    if (!pdfs.length) {
-      this.error = 'Déposez uniquement des fichiers PDF FNE.';
+    const supported = files.filter((f) => this.isSupportedFneFile(f));
+    if (!supported.length) {
+      this.error =
+        'Formats FNE acceptés : PDF, ZIP (archive DGI), Excel (.xlsx / .xls), CSV, JSON ou XML.';
       return;
     }
     this.error = '';
-    this.appendFneFiles(pdfs);
+    this.appendFneFiles(supported);
   }
 
   get visibleFneChips(): File[] {
@@ -1272,30 +1293,58 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  /* --- 4. Enregistrer FNE / Relevé Bancaire dans un Dossier --- */
-  saveFolderModal: { kind: 'fne' | 'bank'; id: string; label: string } | null = null;
-  availableFolders: Array<{ id: string; name: string; client_name?: string }> = [];
+  /* --- 4. Enregistrer FNE / Relevé Bancaire / Lettre de mission dans un Dossier --- */
+  saveFolderModal: { kind: 'fne' | 'bank' | 'letter'; id: string; label: string; clientHint?: string } | null = null;
+  availableFolders: Array<{
+    id: string;
+    name: string;
+    client_name?: string;
+    parent_id?: string | null;
+    parent_name?: string;
+    folder_kind?: string;
+    display_path?: string;
+  }> = [];
   selectedTargetFolderId = '';
-  selectedExportFormat: 'both' | 'sage' | 'csv' = 'both';
+  selectedExportFormat: 'both' | 'sage' | 'csv' | 'pdf' | 'docx' = 'both';
   quickNewFolderName = '';
   savingToFolder = false;
 
-  async openSaveToFolderModal(kind: 'fne' | 'bank', item: any) {
+  async openSaveToFolderModal(kind: 'fne' | 'bank' | 'letter', item: any) {
     this.error = '';
     this.notice = '';
+    const label =
+      kind === 'letter'
+        ? `Lettre N° ${item.reference || ''} — ${item.client_name || ''}`.trim()
+        : item.dossier_name || (kind === 'fne' ? 'Lot FNE' : 'Relevé Bancaire');
+    const clientHint = String(item.client_name || item.dossier_name || '').trim().toLowerCase();
     this.saveFolderModal = {
       kind,
       id: item.id,
-      label: item.dossier_name || (kind === 'fne' ? 'Lot FNE' : 'Relevé Bancaire'),
+      label,
+      clientHint,
     };
     this.selectedExportFormat = 'both';
     this.quickNewFolderName = '';
+    this.selectedTargetFolderId = '';
     this.sync();
     try {
       const res = await this.vm.api('documents/folders?writableOnly=1');
       this.availableFolders = res.items || [];
-      if (!this.selectedTargetFolderId && this.availableFolders.length) {
-        this.selectedTargetFolderId = this.availableFolders[0].id;
+      if (this.availableFolders.length) {
+        const expectedKind =
+          kind === 'fne' ? 'fne' : kind === 'bank' ? 'bank' : 'mission_letters';
+        const exactMatch =
+          (clientHint &&
+            this.availableFolders.find(
+              (f) =>
+                f.folder_kind === expectedKind &&
+                (String(f.client_name || '').toLowerCase().includes(clientHint) ||
+                  clientHint.includes(String(f.client_name || '').toLowerCase()) ||
+                  String(f.parent_name || '').toLowerCase().includes(clientHint)),
+            )) ||
+          this.availableFolders.find((f) => f.folder_kind === expectedKind) ||
+          this.availableFolders[0];
+        this.selectedTargetFolderId = exactMatch.id;
       }
     } catch (e: any) {
       this.error = e?.message || 'Impossible de charger vos dossiers.';
@@ -1321,7 +1370,7 @@ export class AccountingComponent implements OnInit {
         client_name: this.saveFolderModal?.label || '',
         access_scope: 'all',
       });
-      this.availableFolders = [created, ...this.availableFolders];
+      this.availableFolders = [{ ...created, display_path: created.name }, ...this.availableFolders];
       this.selectedTargetFolderId = created.id;
       this.quickNewFolderName = '';
     } catch (e: any) {
@@ -1345,7 +1394,9 @@ export class AccountingComponent implements OnInit {
       const endpoint =
         this.saveFolderModal.kind === 'fne'
           ? `accounting/fne/batches/${this.saveFolderModal.id}/save-to-folder`
-          : `accounting/bank/statements/${this.saveFolderModal.id}/save-to-folder`;
+          : this.saveFolderModal.kind === 'bank'
+            ? `accounting/bank/statements/${this.saveFolderModal.id}/save-to-folder`
+            : `accounting/mission-letters/${this.saveFolderModal.id}/save-to-folder`;
       const res = await this.vm.api(endpoint, 'POST', {
         folder_id: this.selectedTargetFolderId,
         format: this.selectedExportFormat,

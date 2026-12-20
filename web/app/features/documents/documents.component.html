@@ -10,40 +10,59 @@
   }
 
   <!-- =====================================================================
-       VUE 1 : LISTE DES DOSSIERS
+       VUE 1 : LISTE DES DOSSIERS (CLIENTS POUR CABINETS / DOSSIERS STANDARDS)
        ===================================================================== -->
   @if (!activeFolder) {
     <div class="website-form-card">
       <div class="panel-heading" style="margin-bottom: 10px;">
-        <h3 style="margin: 0;">🗂️ Dossiers &amp; Documents ({{ foldersTotal }})</h3>
+        <h3 style="margin: 0;">
+          {{ vm.isAccountingOrg ? '🗂️ Dossiers Clients' : '🗂️ Dossiers & Documents' }} ({{ foldersTotal }})
+        </h3>
         @if (vm.role !== 'requester') {
           <button type="button" class="btn small dark" (click)="openNewFolderForm()">
-            {{ showFolderForm ? 'Fermer' : '+ Nouveau dossier' }}
+            @if (showFolderForm) {
+              Fermer
+            } @else if (vm.isAccountingOrg) {
+              + Nouveau dossier client
+            } @else {
+              + Nouveau dossier
+            }
           </button>
         }
       </div>
 
       @if (showFolderForm) {
         <form class="new-post-form" (submit)="saveFolder($event)" style="margin-bottom: 14px;">
-          <h4>{{ editingFolderId ? '✏️ Modifier le dossier' : '📁 Créer un nouveau dossier' }}</h4>
+          <h4>
+            @if (editingFolderId) {
+              ✏️ Modifier le dossier
+            } @else if (vm.isAccountingOrg) {
+              🏢 Créer un nouveau dossier client
+            } @else {
+              📁 Créer un nouveau dossier
+            }
+          </h4>
+
           <div class="form-grid">
             <label>
-              <span>Nom du dossier *</span>
+              <span>{{ vm.isAccountingOrg && !editingFolderId ? 'Nom du client / Société *' : 'Nom du dossier *' }}</span>
               <input
                 required
                 [value]="draftName"
                 (input)="draftName = $any($event.target).value"
-                placeholder="Ex: DISMA-CI — Exercice 2026"
+                [placeholder]="vm.isAccountingOrg && !editingFolderId ? 'Ex: DISMA-CI SARL' : 'Ex: DISMA-CI — Exercice 2026'"
               />
             </label>
-            <label>
-              <span>Client / Entreprise (optionnel)</span>
-              <input
-                [value]="draftClientName"
-                (input)="draftClientName = $any($event.target).value"
-                placeholder="Ex: DISMA-CI"
-              />
-            </label>
+            @if (!vm.isAccountingOrg || editingFolderId) {
+              <label>
+                <span>Client / Entreprise (optionnel)</span>
+                <input
+                  [value]="draftClientName"
+                  (input)="draftClientName = $any($event.target).value"
+                  placeholder="Ex: DISMA-CI"
+                />
+              </label>
+            }
             <label>
               <span>Qui peut accéder à ce dossier ?</span>
               <select
@@ -55,17 +74,102 @@
               </select>
             </label>
             <label>
-              <span>Description (optionnel)</span>
+              <span>Description / Exercice (optionnel)</span>
               <input
                 [value]="draftDescription"
                 (input)="draftDescription = $any($event.target).value"
-                placeholder="Ex: Pièces comptables, FNE, relevés bancaires…"
+                placeholder="Ex: Exercice 2026 · Régime Réel Normal"
               />
             </label>
           </div>
-          <div class="form-actions" style="margin-top: 10px;">
+
+          <!-- Sous-dossiers créés automatiquement (Cabinets comptables uniquement) -->
+          @if (vm.isAccountingOrg && !editingFolderId) {
+            <div class="client-subfolders-picker">
+              <div class="client-subfolders-picker-head">
+                <strong>📂 Sous-dossiers créés automatiquement ({{ selectedSubfoldersCount }} sélectionné(s))</strong>
+                <span class="muted" style="font-size: 12px;">
+                  Les 4 sous-dossiers essentiels sont pré-sélectionnés. Vous pouvez les ajuster ou en ajouter d’autres.
+                </span>
+              </div>
+
+              <div class="subfolder-presets-grid">
+                @for (sub of draftSubfolders; track sub.name; let i = $index) {
+                  <div
+                    class="subfolder-preset-chip"
+                    [class.is-selected]="sub.selected"
+                    (click)="toggleDraftSubfolder(sub)"
+                  >
+                    <input
+                      type="checkbox"
+                      [checked]="sub.selected"
+                      (click)="$event.stopPropagation()"
+                      (change)="toggleDraftSubfolder(sub)"
+                    />
+                    <span class="subfolder-preset-icon">{{ folderIcon(sub.folder_kind) }}</span>
+                    <div class="subfolder-preset-text">
+                      <strong>{{ sub.name }}</strong>
+                      @if (sub.description) {
+                        <small class="muted">{{ sub.description }}</small>
+                      }
+                    </div>
+                    @if (sub.custom) {
+                      <button
+                        type="button"
+                        class="subfolder-preset-remove"
+                        title="Retirer"
+                        (click)="$event.stopPropagation(); removeCustomSubfolder(i)"
+                      >
+                        ×
+                      </button>
+                    }
+                  </div>
+                }
+              </div>
+
+              <div class="subfolder-custom-add">
+                <input
+                  type="text"
+                  [value]="customSubfolderInput"
+                  (input)="customSubfolderInput = $any($event.target).value"
+                  (keydown.enter)="$event.preventDefault(); addCustomSubfolder()"
+                  placeholder="+ Ajouter un autre sous-dossier (ex: Déclarations fiscales, Contrats…)"
+                />
+                <button
+                  type="button"
+                  class="btn small outline"
+                  [disabled]="!customSubfolderInput.trim()"
+                  (click)="addCustomSubfolder()"
+                >
+                  + Ajouter
+                </button>
+              </div>
+
+              <div class="subfolder-suggestions">
+                <span class="muted" style="font-size: 11.5px;">Suggestions rapides :</span>
+                @for (sug of quickSubfolderSuggestions; track sug) {
+                  <button
+                    type="button"
+                    class="subfolder-sug-pill"
+                    [class.added]="hasSuggestionAdded(sug)"
+                    (click)="addCustomSubfolder(sug)"
+                  >
+                    {{ hasSuggestionAdded(sug) ? '✓ ' : '+ ' }}{{ sug }}
+                  </button>
+                }
+              </div>
+            </div>
+          }
+
+          <div class="form-actions" style="margin-top: 12px;">
             <button type="submit" class="btn small dark" [disabled]="busy">
-              {{ editingFolderId ? '💾 Mettre à jour' : '📁 Créer le dossier' }}
+              @if (editingFolderId) {
+                💾 Mettre à jour
+              } @else if (vm.isAccountingOrg) {
+                🏢 Créer le client et ses {{ selectedSubfoldersCount }} sous-dossier(s)
+              } @else {
+                📁 Créer le dossier
+              }
             </button>
             <button type="button" class="btn small outline" (click)="showFolderForm = false">
               Annuler
@@ -81,7 +185,7 @@
             class="letters-search-input"
             [value]="folderSearch"
             (input)="onFolderSearchInput($any($event.target).value)"
-            placeholder="🔍 Rechercher un dossier ou un client…"
+            [placeholder]="vm.isAccountingOrg ? '🔍 Rechercher un client ou un sous-dossier…' : '🔍 Rechercher un dossier ou un client…'"
           />
         </div>
       </div>
@@ -90,9 +194,9 @@
         <table>
           <thead>
             <tr>
-              <th>Dossier</th>
+              <th>{{ vm.isAccountingOrg ? 'Client / Dossier' : 'Dossier' }}</th>
               <th>Accès</th>
-              <th>Documents</th>
+              <th>Contenu</th>
               <th>Volume</th>
               <th>Dernière activité</th>
               <th style="text-align: right;">Actions</th>
@@ -102,8 +206,8 @@
             @for (f of folders; track f.id) {
               <tr style="cursor: pointer;" (click)="openFolder(f, 1)">
                 <td>
-                  <strong>📁 {{ f.name }}</strong>
-                  @if (f.client_name) {
+                  <strong>{{ folderIcon(f.folder_kind) }} {{ f.name }}</strong>
+                  @if (f.client_name && f.client_name !== f.name) {
                     <span class="tag" style="margin-left: 6px;">{{ f.client_name }}</span>
                   }
                   @if (f.description) {
@@ -121,7 +225,12 @@
                     </span>
                   }
                 </td>
-                <td><strong>{{ f.file_count }}</strong> fichier(s)</td>
+                <td>
+                  @if (f.subfolder_count > 0) {
+                    <span class="tag" style="margin-right: 6px;">📂 {{ f.subfolder_count }} sous-dossier(s)</span>
+                  }
+                  <strong>{{ f.file_count }}</strong> fichier(s)
+                </td>
                 <td class="muted">{{ formatSize(f.total_size_bytes) }}</td>
                 <td class="muted" style="font-size: 12.5px;">
                   {{ f.updated_at | date: 'dd/MM/yyyy HH:mm' }}
@@ -163,7 +272,11 @@
             } @empty {
               <tr>
                 <td colspan="6" class="muted" style="text-align: center; padding: 24px;">
-                  Aucun dossier pour l’instant. Créez un dossier pour y classer vos documents, exports FNE et relevés bancaires.
+                  @if (vm.isAccountingOrg) {
+                    Aucun dossier client pour l’instant. Cliquez sur <strong>« + Nouveau dossier client »</strong> pour créer un client avec ses sous-dossiers FNE, Relevés Bancaires, Lettres de mission et Historique.
+                  } @else {
+                    Aucun dossier pour l’instant. Créez un dossier pour y classer vos documents.
+                  }
                 </td>
               </tr>
             }
@@ -196,19 +309,37 @@
   }
 
   <!-- =====================================================================
-       VUE 2 : CONTENU D'UN DOSSIER (DOCUMENTS + UPLOAD + TÉLÉCHARGEMENT)
+       VUE 2 : CONTENU D'UN DOSSIER CLIENT OU D'UN SOUS-DOSSIER
        ===================================================================== -->
   @if (activeFolder) {
     <div class="website-form-card">
+      <!-- Fil d'Ariane fluide -->
+      <nav class="folder-breadcrumb" aria-label="Chemin du dossier">
+        <button type="button" class="breadcrumb-btn" (click)="closeFolder()">
+          🗂️ {{ vm.isAccountingOrg ? 'Dossiers Clients' : 'Tous les dossiers' }}
+        </button>
+        @if (activeFolder.parent_id) {
+          <span class="breadcrumb-sep">›</span>
+          <button type="button" class="breadcrumb-btn" (click)="openParentFolder()">
+            🏢 {{ activeFolder.parent_name || activeFolder.client_name || 'Client' }}
+          </button>
+        }
+        <span class="breadcrumb-sep">›</span>
+        <span class="breadcrumb-current">
+          {{ folderIcon(activeFolder.folder_kind) }} {{ activeFolder.name }}
+        </span>
+      </nav>
+
       <div class="panel-heading" style="margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <button type="button" class="btn small outline" (click)="closeFolder()">
-            ← Tous les dossiers
+          <button
+            type="button"
+            class="btn small outline"
+            (click)="activeFolder.parent_id ? openParentFolder() : closeFolder()"
+          >
+            {{ activeFolder.parent_id ? '← Retour au client' : '← Tous les dossiers' }}
           </button>
-          <h3 style="margin: 0;">📂 {{ activeFolder.name }}</h3>
-          @if (activeFolder.client_name) {
-            <span class="tag">{{ activeFolder.client_name }}</span>
-          }
+          <h3 style="margin: 0;">{{ folderIcon(activeFolder.folder_kind) }} {{ activeFolder.name }}</h3>
           @if (activeFolder.access_scope === 'restricted') {
             <span class="letter-status-pill is-sent">🔒 Restreint</span>
           } @else {
@@ -218,7 +349,16 @@
             <span class="tag">👁️ Lecture seule</span>
           }
         </div>
-        <div style="display: flex; gap: 8px;">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          @if (!activeFolder.parent_id && canEditActiveFolder && (vm.isAccountingOrg || activeSubfolders.length > 0)) {
+            <button
+              type="button"
+              class="btn small dark"
+              (click)="showSubfolderForm = !showSubfolderForm"
+            >
+              {{ showSubfolderForm ? 'Fermer' : '+ Ajouter un sous-dossier' }}
+            </button>
+          }
           @if (canManageActiveFolder) {
             <button type="button" class="btn small outline" (click)="openAccessModal(activeFolder)">
               🔐 Gérer les accès
@@ -231,6 +371,176 @@
         <p class="muted" style="margin: 0 0 12px; font-size: 13px;">{{ activeFolder.description }}</p>
       }
 
+      <!-- Formulaire rapide d'ajout de sous-dossier -->
+      @if (showSubfolderForm && !activeFolder.parent_id) {
+        <form class="new-post-form" (submit)="createSubfolderInActive($event)" style="margin-bottom: 14px;">
+          <div class="form-grid">
+            <label>
+              <span>Nom du nouveau sous-dossier *</span>
+              <input
+                required
+                [value]="newSubfolderName"
+                (input)="newSubfolderName = $any($event.target).value"
+                placeholder="Ex: Déclarations TVA, Paie, Bilans…"
+              />
+            </label>
+            <label>
+              <span>Description (optionnel)</span>
+              <input
+                [value]="newSubfolderDesc"
+                (input)="newSubfolderDesc = $any($event.target).value"
+                placeholder="Ex: Pièces mensuelles 2026"
+              />
+            </label>
+          </div>
+          <div class="form-actions" style="margin-top: 8px;">
+            <button type="submit" class="btn small dark" [disabled]="busy || !newSubfolderName.trim()">
+              📁 Ajouter le sous-dossier
+            </button>
+            <button type="button" class="btn small outline" (click)="showSubfolderForm = false">
+              Annuler
+            </button>
+          </div>
+        </form>
+      }
+
+      <!-- Grille des sous-dossiers du client -->
+      @if (!activeFolder.parent_id && activeSubfolders.length > 0) {
+        <div class="subfolder-section">
+          <div class="subfolder-section-title">
+            📂 Sous-dossiers ({{ activeSubfolders.length }})
+          </div>
+          <div class="subfolder-cards-grid">
+            @for (sub of activeSubfolders; track sub.id) {
+              <div class="subfolder-card" (click)="openFolder(sub, 1)">
+                <div class="subfolder-card-top">
+                  <span class="subfolder-card-icon">{{ folderIcon(sub.folder_kind) }}</span>
+                  <div class="subfolder-card-info">
+                    <strong>{{ sub.name }}</strong>
+                    @if (sub.folder_kind === 'history') {
+                      <small class="muted">Journal en direct + export CSV</small>
+                    } @else {
+                      <small class="muted">
+                        {{ sub.file_count }} document(s) · {{ formatSize(sub.total_size_bytes) }}
+                      </small>
+                    }
+                  </div>
+                  @if (vm.canManage) {
+                    <button
+                      type="button"
+                      class="admin-btn-action danger"
+                      title="Supprimer ce sous-dossier"
+                      style="padding: 3px 6px; font-size: 11.5px;"
+                      (click)="$event.stopPropagation(); deleteFolder(sub)"
+                    >
+                      🗑️
+                    </button>
+                  }
+                </div>
+                @if (sub.description) {
+                  <p class="subfolder-card-desc muted">{{ sub.description }}</p>
+                }
+              </div>
+            }
+          </div>
+        </div>
+      }
+
+      <!-- =================================================================
+           PANNEAU SPÉCIAL : HISTORIQUE DES MODIFICATIONS DU CLIENT
+           ================================================================= -->
+      @if (isHistorySubfolder) {
+        <div class="client-history-box">
+          <div class="panel-heading" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+            <div>
+              <h4 style="margin: 0;">🕒 Document — Historique des modifications ({{ historyTotal }})</h4>
+              <p class="muted" style="margin: 3px 0 0; font-size: 12.5px;">
+                Toutes les actions réalisées sur ce client (créations, dépôts de fichiers, archives FNE / Banque / Lettres, téléchargements, suppressions et accès) sont tracées automatiquement.
+              </p>
+            </div>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button
+                type="button"
+                class="btn small outline"
+                [disabled]="historyLoading"
+                (click)="loadFolderHistory(1)"
+              >
+                🔄 Actualiser
+              </button>
+              <button
+                type="button"
+                class="btn small dark"
+                [disabled]="busy || historyLoading"
+                (click)="downloadFolderHistoryCsv()"
+              >
+                📥 Télécharger l’historique (CSV)
+              </button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date &amp; Heure</th>
+                  <th>Utilisateur</th>
+                  <th>Module</th>
+                  <th>Modification effectuée</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (ev of historyItems; track ev.id) {
+                  <tr>
+                    <td class="muted" style="white-space: nowrap; font-size: 12.5px;">
+                      {{ ev.created_at | date: 'dd/MM/yyyy HH:mm' }}
+                    </td>
+                    <td>
+                      <strong>{{ ev.actor_name }}</strong>
+                      @if (ev.actor_email) {
+                        <div class="muted" style="font-size: 11px;">{{ ev.actor_email }}</div>
+                      }
+                    </td>
+                    <td>
+                      <span class="tag">{{ moduleBadge(ev.module) }}</span>
+                    </td>
+                    <td style="font-size: 13px;">{{ ev.summary }}</td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="4" class="muted" style="text-align: center; padding: 20px;">
+                      {{ historyLoading ? 'Chargement de l’historique…' : 'Aucune modification enregistrée pour le moment.' }}
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          @if (historyTotal > historyPageSize) {
+            <div class="pagination-bar">
+              <button
+                type="button"
+                class="btn small outline"
+                [disabled]="historyPage <= 1 || historyLoading"
+                (click)="loadFolderHistory(historyPage - 1)"
+              >
+                ← Précédent
+              </button>
+              <span class="pagination-info">Page {{ historyPage }} / {{ historyPageCount }} · {{ historyTotal }} événements</span>
+              <button
+                type="button"
+                class="btn small outline"
+                [disabled]="historyPage >= historyPageCount || historyLoading"
+                (click)="loadFolderHistory(historyPage + 1)"
+              >
+                Suivant →
+              </button>
+            </div>
+          }
+        </div>
+      }
+
+      <!-- Zone d'ajout & liste des fichiers du dossier courant -->
       @if (canEditActiveFolder) {
         <div
           class="drop-zone"
@@ -337,7 +647,13 @@
             } @empty {
               <tr>
                 <td colspan="6" class="muted" style="text-align: center; padding: 22px;">
-                  Ce dossier est vide. Glissez-déposez des fichiers ci-dessus ou enregistrez vos exports FNE / Relevés bancaires directement ici.
+                  @if (isClientRootFolder) {
+                    Ouvrez un sous-dossier ci-dessus (FNE, Relevés Bancaires, Lettres de mission…) ou déposez des pièces générales directement ici.
+                  } @else if (isHistorySubfolder) {
+                    L’historique live s’affiche ci-dessus. Vous pouvez aussi joindre ici des notes d’audit ou comptes-rendus complémentaires.
+                  } @else {
+                    Ce dossier est vide. Glissez-déposez des fichiers ci-dessus ou archivez vos documents depuis l’onglet Cabinet.
+                  }
                 </td>
               </tr>
             }
@@ -401,9 +717,9 @@
 
         <p class="muted" style="font-size: 12.5px; margin: 8px 0 12px;">
           @if (accessScopeDraft === 'all') {
-            Tous les collaborateurs internes ont accès. Vous pouvez aussi inviter des utilisateurs externes (clients) ci-dessous.
+            Tous les collaborateurs internes ont accès (y compris aux sous-dossiers). Vous pouvez aussi inviter des clients externes ci-dessous.
           } @else {
-            Seuls les administrateurs/responsables et les utilisateurs cochés ci-dessous peuvent voir et télécharger les documents de ce dossier.
+            Seuls les administrateurs/responsables et les utilisateurs cochés ci-dessous peuvent voir et télécharger les documents de ce dossier et ses sous-dossiers.
           }
         </p>
 

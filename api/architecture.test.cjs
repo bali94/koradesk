@@ -24,6 +24,7 @@ const {
 const { isAllowedCorsOrigin } = require('../api-dist/src/bootstrap');
 const {
   parseFneInvoiceText,
+  parseFneUploadedFile,
   parseBankStatementText,
   numberToFrenchWords,
   buildMissionLetterDocx,
@@ -341,4 +342,153 @@ test('2FA TOTP crypto, encryption, backup codes, challenge tokens and AuditServi
     await assert.rejects(auditService.list(req, {}), (e) => e.getStatus() === 403);
     await assert.rejects(auditService.exportCsv(req, {}), (e) => e.getStatus() === 403);
   }
+});
+
+test('creating a client folder auto-creates selected default and custom subfolders', async () => {
+  const orgId = 'bbdb989a-58c0-4df8-8839-2256e7f39f57';
+  const adminId = '22222222-2222-4222-8222-222222222222';
+  const insertedFolders = [];
+  let seq = 1;
+  const docService = new DocumentService({
+    async query(sql, values) {
+      if (sql.includes('INSERT INTO document_folders')) {
+        const row = {
+          id: `00000000-0000-4000-8000-00000000000${seq++}`,
+          organisation_id: values[0],
+          parent_id: values[1],
+          folder_kind: values[2],
+          name: values[3],
+          description: values[4],
+          client_name: values[5],
+          access_scope: values[6],
+          created_by: values[7],
+        };
+        insertedFolders.push(row);
+        return { rows: [row] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  });
+
+  const res = await docService.createFolder(
+    { context: { organisationId: orgId, userId: adminId, role: 'admin' } },
+    {
+      name: 'DISMA-CI SARL',
+      folder_kind: 'client',
+      access_scope: 'all',
+      subfolders: [
+        { name: 'FNE', folder_kind: 'fne' },
+        { name: 'Relevés Bancaires', folder_kind: 'bank' },
+        { name: 'Lettres de mission', folder_kind: 'mission_letters' },
+        { name: 'Historique des modifications', folder_kind: 'history' },
+        { name: 'Déclarations TVA', folder_kind: 'custom' },
+      ],
+    },
+  );
+
+  assert.equal(res.folder_kind, 'client');
+  assert.equal(res.subfolder_count, 5);
+  assert.equal(insertedFolders.length, 6);
+  assert.equal(insertedFolders[0].parent_id, null);
+  for (let i = 1; i < insertedFolders.length; i++) {
+    assert.equal(insertedFolders[i].parent_id, insertedFolders[0].id);
+    assert.equal(insertedFolders[i].client_name, 'DISMA-CI SARL');
+  }
+});
+
+test('FNE multi-format parser extracts invoices from CSV, Excel XLSX, JSON, XML and ZIP archives', async () => {
+  const JSZip = require('jszip');
+  const XLSX = require('xlsx');
+  const dossierNcc = '0601425B';
+  const dummyPdf = async () => ({ text: '' });
+
+  // 1. CSV DGI export
+  const csvBuf = Buffer.from(
+    '\uFEFFNuméro Facture;Date;Fournisseur;NCC Fournisseur;Client;NCC Client;Montant HT;TVA;Total TTC;Désignation\r\n' +
+      '0409942R26000000010;05/01/2026;LESAFFRE IVOIRE;0409942R;DISMA-CI;0601425B;2 400 000;0;2 400 000;Levure\r\n' +
+      '0175265N26000002252;07/01/2026;SOCIAM;0175265N;DISMA-CI;0601425B;309 322;55 678;365 000;SPLIT NASCO\r\n',
+    'utf8',
+  );
+  const csvRes = await parseFneUploadedFile(
+    { buffer: csvBuf, originalname: 'export_fne.csv' },
+    dossierNcc,
+    dummyPdf,
+  );
+  assert.equal(csvRes.length, 2);
+  assert.equal(csvRes[0].invoice_number, '0409942R26000000010');
+  assert.equal(csvRes[0].invoice_date, '2026-01-05');
+  assert.equal(csvRes[0].tva_rate, 0);
+  assert.equal(csvRes[1].is_asset_alert, true);
+  assert.equal(csvRes[1].account_code, '244100');
+
+  // 2. Excel (.xlsx) DGI export
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['EXPORT FNE DGI - JANVIER 2026'],
+    ['Référence FNE', 'Date émission', 'Émetteur', 'NCC Émetteur', 'Client', 'NCC Client', 'Total HT', 'Montant TVA', 'Total à payer'],
+    ['0332268W26000000004', '05/01/2026', 'NUTRI FOOD', '0332268W', 'DISMA-CI', '0601425B', 5137900, 924822, 6062722],
+  ]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Factures');
+  const xlsxBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const xlsxRes = await parseFneUploadedFile(
+    { buffer: xlsxBuf, originalname: 'factures_fne.xlsx' },
+    dossierNcc,
+    dummyPdf,
+  );
+  assert.equal(xlsxRes.length, 1);
+  assert.equal(xlsxRes[0].total_ttc, 6062722);
+  assert.equal(xlsxRes[0].direction, 'purchase');
+  assert.equal(xlsxRes[0].arithmetic_ok, true);
+
+  // 3. JSON DGI export
+  const jsonBuf = Buffer.from(
+    JSON.stringify({
+      invoices: [
+        {
+          reference: '0601425B26000000099',
+          date: '2026-01-12',
+          supplier: { name: 'DISMA-CI', ncc: '0601425B' },
+          client: { name: 'CLIENT ABIDJAN', ncc: '9988776A' },
+          totalHt: 1000000,
+          vatAmount: 180000,
+          totalTtc: 1180000,
+        },
+      ],
+    }),
+    'utf8',
+  );
+  const jsonRes = await parseFneUploadedFile(
+    { buffer: jsonBuf, originalname: 'fne_api.json' },
+    dossierNcc,
+    dummyPdf,
+  );
+  assert.equal(jsonRes.length, 1);
+  assert.equal(jsonRes[0].direction, 'sale');
+  assert.equal(jsonRes[0].journal_code, 'VTES');
+  assert.equal(jsonRes[0].third_party_account, '4119988776');
+
+  // 4. XML DGI export
+  const xmlBuf = Buffer.from(
+    `<factures><facture><reference>0045579J26000000003</reference><date>08/01/2026</date><fournisseur><nom>SIC</nom><ncc>0045579J</ncc></fournisseur><client><nom>DISMA-CI</nom><ncc>0601425B</ncc></client><totalHt>61020</totalHt><totalTva>10984</totalTva><totalTtc>72004</totalTtc></facture></factures>`,
+    'utf8',
+  );
+  const xmlRes = await parseFneUploadedFile(
+    { buffer: xmlBuf, originalname: 'fne.xml' },
+    dossierNcc,
+    dummyPdf,
+  );
+  assert.equal(xmlRes.length, 1);
+  assert.equal(xmlRes[0].total_ttc, 72004);
+
+  // 5. ZIP archive containing both CSV and JSON
+  const zip = new JSZip();
+  zip.file('lot1.csv', csvBuf);
+  zip.file('lot2.json', jsonBuf);
+  const zipBuf = await zip.generateAsync({ type: 'nodebuffer' });
+  const zipRes = await parseFneUploadedFile(
+    { buffer: zipBuf, originalname: 'archive_fne_dgi.zip' },
+    dossierNcc,
+    dummyPdf,
+  );
+  assert.equal(zipRes.length, 3);
 });

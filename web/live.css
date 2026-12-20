@@ -1333,6 +1333,215 @@
   user-select: all;
 }
 
+/* === Client Folders & Auto-Subfolders (Accounting) === */
+.client-subfolders-picker {
+  margin-top: 14px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+}
+.client-subfolders-picker-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.subfolder-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.subfolder-preset-chip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  background: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.subfolder-preset-chip:hover {
+  border-color: #7dd3fc;
+}
+.subfolder-preset-chip.is-selected {
+  border-color: #0ea5e9;
+  background: #f0f9ff;
+}
+.subfolder-preset-chip input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: #0ea5e9;
+  flex-shrink: 0;
+}
+.subfolder-preset-icon {
+  font-size: 16px;
+  line-height: 1.2;
+}
+.subfolder-preset-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.subfolder-preset-text strong {
+  font-size: 13px;
+  color: #0f172a;
+}
+.subfolder-preset-text small {
+  font-size: 11px;
+  line-height: 1.3;
+}
+.subfolder-preset-remove {
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+.subfolder-preset-remove:hover {
+  color: #dc2626;
+}
+.subfolder-custom-add {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.subfolder-custom-add input {
+  flex: 1;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.subfolder-suggestions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.subfolder-sug-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  cursor: pointer;
+}
+.subfolder-sug-pill:hover {
+  border-color: #0ea5e9;
+  color: #0369a1;
+}
+.subfolder-sug-pill.added {
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: #0369a1;
+}
+.folder-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 12.5px;
+}
+.breadcrumb-btn {
+  border: none;
+  background: transparent;
+  color: #0284c7;
+  font-weight: 600;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.breadcrumb-btn:hover {
+  background: #e0f2fe;
+}
+.breadcrumb-sep {
+  color: #94a3b8;
+  font-weight: 700;
+}
+.breadcrumb-current {
+  font-weight: 700;
+  color: #0f172a;
+}
+.subfolder-section {
+  margin-bottom: 16px;
+}
+.subfolder-section-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #475569;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.subfolder-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.subfolder-card {
+  background: #ffffff;
+  border: 1.5px solid #dbeafe;
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.subfolder-card:hover {
+  transform: translateY(-2px);
+  border-color: #0ea5e9;
+  box-shadow: 0 6px 16px rgba(14, 165, 233, 0.12);
+}
+.subfolder-card-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.subfolder-card-icon {
+  font-size: 22px;
+  line-height: 1;
+}
+.subfolder-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.subfolder-card-info strong {
+  font-size: 13.5px;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.subfolder-card-info small {
+  font-size: 11.5px;
+}
+.subfolder-card-desc {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.client-history-box {
+  margin-bottom: 16px;
+  padding: 14px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+}
+
 
 
 

@@ -21,6 +21,7 @@ import {
   parseBankStatementCsv,
   parseBankStatementText,
   parseFneInvoiceText,
+  parseFneUploadedFile,
   reconcileBankWithLedger,
   SageMecgEntry,
   suggestBankLedgerAccount,
@@ -779,6 +780,64 @@ export class AccountingService {
     res.send(buffer);
   }
 
+  async saveMissionLetterToFolder(req: TenantRequest, letterId: string, body: any) {
+    staff(req.context);
+    const folderId = id(body?.folder_id);
+    const row = (
+      await this.db.query(
+        'SELECT * FROM mission_letters WHERE id=$1 AND organisation_id=$2',
+        [id(letterId), req.context.organisationId],
+      )
+    ).rows[0];
+    if (!row) throw new NotFoundException('Lettre de mission introuvable');
+
+    const fmt = String(body?.format || 'both');
+    const modes: Array<'pdf' | 'docx'> =
+      fmt === 'pdf' ? ['pdf'] : fmt === 'docx' ? ['docx'] : ['pdf', 'docx'];
+    const media = await this.resolveLetterMediaBundle(req.context.organisationId, row);
+    const safeClient = String(row.client_name || 'client')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 40);
+    const safeRef = String(row.reference || 'LM').replace(/\//g, '-');
+
+    const saved: any[] = [];
+    let folderName = '';
+    let rootFolderId = folderId;
+    for (const mode of modes) {
+      const buffer =
+        mode === 'pdf'
+          ? await buildMissionLetterPdf(row, media)
+          : await buildMissionLetterDocx(row, media);
+      const filename = `Lettre_Mission_${safeRef}_${safeClient}.${mode}`;
+      const mimeType =
+        mode === 'pdf'
+          ? 'application/pdf'
+          : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      const res = await this.documents.saveGeneratedFileToFolder(req, folderId, {
+        filename,
+        mimeType,
+        data: buffer,
+        source: mode === 'pdf' ? 'letter_pdf' : 'letter_docx',
+        notes: `Lettre de mission N° ${row.reference} — ${row.client_name}`,
+      });
+      folderName = res.folder_name;
+      rootFolderId = res.root_folder_id || folderId;
+      saved.push(res.file);
+    }
+
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'letter.save_to_folder',
+      entityType: 'document_folder',
+      entityId: folderId,
+      summary: `Archivage Lettre de mission N° ${row.reference} (${saved.map((f) => f.filename).join(', ')}) dans « ${folderName} »`,
+      details: { folder_id: folderId, root_folder_id: rootFolderId },
+    });
+    return { ok: true, folder_name: folderName, files: saved };
+  }
+
   /* =====================================================================
    * 2. IMPORT MASSIF FACTURES FNE (DGI CÔTE D'IVOIRE)
    * ===================================================================== */
@@ -852,37 +911,35 @@ export class AccountingService {
   async importFneInvoices(req: TenantRequest, body: any, files: any[]) {
     staff(req.context);
     if (!Array.isArray(files) || !files.length) {
-      throw new BadRequestException('Sélectionnez au moins un fichier PDF FNE.');
+      throw new BadRequestException(
+        'Sélectionnez au moins un fichier FNE (PDF, ZIP, Excel, CSV, JSON ou XML).',
+      );
     }
     const orgId = req.context.organisationId;
     const dossierName = optText(body?.dossier_name, 140) || 'Dossier Client FNE';
     const dossierNcc = normalizeNcc(body?.dossier_ncc);
     const existingBatchId = body?.batch_id ? id(String(body.batch_id)) : null;
 
-    // Parse PDFs in parallel batches of 8 for fast throughput on 300+ invoice uploads
+    // Parse all supported DGI FNE formats (PDF, ZIP archives, Excel .xlsx/.xls, CSV, JSON, XML)
     const validFiles = files.filter((f) => f?.buffer?.length);
     const rawParsed: any[] = [];
     const CONCURRENCY = 8;
     for (let i = 0; i < validFiles.length; i += CONCURRENCY) {
       const slice = validFiles.slice(i, i + CONCURRENCY);
       const chunkResults = await Promise.all(
-        slice.map(async (file) => {
-          const filename = String(file.originalname || 'facture.pdf').slice(0, 180);
-          let rawText = '';
-          try {
-            const pdfData = await pdfParse(file.buffer);
-            rawText = pdfData?.text || '';
-          } catch {
-            rawText = '';
-          }
-          return parseFneInvoiceText(rawText, filename, dossierNcc);
-        }),
+        slice.map((file) => parseFneUploadedFile(file, dossierNcc, pdfParse)),
       );
-      rawParsed.push(...chunkResults);
+      for (const list of chunkResults) {
+        if (Array.isArray(list) && list.length) {
+          rawParsed.push(...list);
+        }
+      }
     }
 
     if (!rawParsed.length) {
-      throw new BadRequestException('Aucun fichier PDF exploitable reçu.');
+      throw new BadRequestException(
+        'Aucune facture FNE exploitable détectée dans les fichiers importés (formats supportés : PDF, ZIP, Excel .xlsx/.xls, CSV, JSON, XML).',
+      );
     }
 
     // Indexed duplicate lookup ONLY for the invoice numbers in this chunk (O(1) even with 500k rows)
@@ -1258,8 +1315,9 @@ export class AccountingService {
         notes: `Export FNE (${art.count} facture(s)) — ${art.dossierName}`,
       });
       folderName = res.folder_name;
-      saved.push(res.file);
+      saved.push({ ...res.file, _root: res.root_folder_id });
     }
+    const rootFolderId = saved[0]?._root || folderId;
     await this.audit?.log({
       organisationId: req.context.organisationId,
       actorId: req.context.userId,
@@ -1268,6 +1326,7 @@ export class AccountingService {
       entityType: 'document_folder',
       entityId: folderId,
       summary: `Archivage FNE (${saved.map((f) => f.filename).join(', ')}) dans le dossier « ${folderName} »`,
+      details: { folder_id: folderId, root_folder_id: rootFolderId },
     });
     return { ok: true, folder_name: folderName, files: saved };
   }
@@ -1591,8 +1650,9 @@ export class AccountingService {
         notes: `Export Relevé Bancaire (${art.count} opération(s)) — ${art.dossierName}`,
       });
       folderName = res.folder_name;
-      saved.push(res.file);
+      saved.push({ ...res.file, _root: res.root_folder_id });
     }
+    const rootFolderId = saved[0]?._root || folderId;
     await this.audit?.log({
       organisationId: req.context.organisationId,
       actorId: req.context.userId,
@@ -1601,6 +1661,7 @@ export class AccountingService {
       entityType: 'document_folder',
       entityId: folderId,
       summary: `Archivage Relevé Bancaire (${saved.map((f) => f.filename).join(', ')}) dans le dossier « ${folderName} »`,
+      details: { folder_id: folderId, root_folder_id: rootFolderId },
     });
     return { ok: true, folder_name: folderName, files: saved };
   }

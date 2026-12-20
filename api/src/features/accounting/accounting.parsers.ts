@@ -7,6 +7,13 @@ export {
   normalizeBrandHex,
   numberToFrenchWords,
 } from './mission-letter.generator';
+export {
+  parseFneCsvBuffer,
+  parseFneJsonBuffer,
+  parseFneSpreadsheetBuffer,
+  parseFneUploadedFile,
+  parseFneXmlBuffer,
+} from './fne-formats.parser';
 
 export type FneLineItem = {
   ref: string;

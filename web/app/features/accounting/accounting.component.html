@@ -557,6 +557,15 @@
                   <button
                     type="button"
                     class="admin-btn-action"
+                    title="Archiver dans un dossier client"
+                    [disabled]="busy"
+                    (click)="openSaveToFolderModal('letter', l)"
+                  >
+                    🗂️ Dossier
+                  </button>
+                  <button
+                    type="button"
+                    class="admin-btn-action"
                     title="Modifier cette lettre"
                     [disabled]="busy"
                     (click)="startEditLetter(l)"
@@ -638,26 +647,35 @@
               (click)="fneFileInput.click()"
             >
               <div class="dropzone-center">
-                <strong>📄 Glissez-déposez vos PDFs FNE ici (ou cliquez)</strong>
-                <span class="field-hint">Jusqu’à 5 000 PDFs par lot · Envoi automatique par paquets de 50</span>
+                <strong>📄 Glissez-déposez vos exports FNE DGI ici (ou cliquez)</strong>
+                <span class="field-hint">
+                  Tous les formats DGI supportés : <strong>PDF</strong>, <strong>ZIP</strong> (archive de PDFs), <strong>Excel (.xlsx / .xls)</strong>, <strong>CSV</strong>, <strong>JSON</strong> et <strong>XML</strong> · Jusqu’à 5 000 factures par lot
+                </span>
               </div>
-              <input #fneFileInput type="file" multiple accept="application/pdf" (change)="onFneFilesSelected($event)" hidden />
+              <input
+                #fneFileInput
+                type="file"
+                multiple
+                accept=".pdf,.zip,.xlsx,.xls,.csv,.json,.xml,.txt,application/pdf,application/zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/json,application/xml,text/xml"
+                (change)="onFneFilesSelected($event)"
+                hidden
+              />
             </div>
             @if (selectedFneFiles.length) {
               <div class="dropped-files-box">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                  <strong>{{ selectedFneFiles.length }} fichier(s) PDF prêt(s) à extraire</strong>
+                  <strong>{{ selectedFneFiles.length }} fichier(s) FNE prêt(s) à extraire</strong>
                   <button type="button" class="admin-btn-action danger" [disabled]="fneImporting" (click)="clearFneFiles(fneFileInput)">✕ Tout retirer</button>
                 </div>
                 <div class="dropped-files-chips">
                   @for (f of visibleFneChips; track f.name + f.size; let i = $index) {
                     <span class="dropped-file-chip">
-                      📄 {{ f.name }}
+                      {{ fneFileIcon(f.name) }} {{ f.name }}
                       <button type="button" [disabled]="fneImporting" (click)="removeFneFile(i)" title="Retirer">×</button>
                     </span>
                   }
                   @if (selectedFneFiles.length > visibleFneChips.length) {
-                    <span class="dropped-file-chip muted">+ {{ selectedFneFiles.length - visibleFneChips.length }} autre(s) PDF…</span>
+                    <span class="dropped-file-chip muted">+ {{ selectedFneFiles.length - visibleFneChips.length }} autre(s) fichier(s)…</span>
                   }
                 </div>
               </div>
@@ -1100,7 +1118,13 @@
           <button type="button" class="icon-button" (click)="closeSaveToFolderModal()">×</button>
         </div>
         <p class="muted" style="font-size: 13px; margin: 0 0 12px;">
-          {{ saveFolderModal.kind === 'fne' ? 'Lot FNE' : 'Relevé Bancaire' }} :
+          {{
+            saveFolderModal.kind === 'fne'
+              ? 'Lot FNE'
+              : saveFolderModal.kind === 'bank'
+                ? 'Relevé Bancaire'
+                : 'Lettre de mission'
+          }} :
           <strong>{{ saveFolderModal.label }}</strong>
         </p>
 
@@ -1110,9 +1134,15 @@
             [value]="selectedExportFormat"
             (change)="selectedExportFormat = $any($event.target).value"
           >
-            <option value="both">⚙️ Les deux — Format Sage 100 (.txt) + Excel / CSV (.csv)</option>
-            <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
-            <option value="csv">📊 Excel / CSV uniquement (.csv)</option>
+            @if (saveFolderModal.kind === 'letter') {
+              <option value="both">📑 Les deux — PDF (.pdf) + Word (.docx)</option>
+              <option value="pdf">📕 PDF uniquement (.pdf)</option>
+              <option value="docx">📝 Word uniquement (.docx)</option>
+            } @else {
+              <option value="both">⚙️ Les deux — Format Sage 100 (.txt) + Excel / CSV (.csv)</option>
+              <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
+              <option value="csv">📊 Excel / CSV uniquement (.csv)</option>
+            }
           </select>
         </label>
 
@@ -1125,7 +1155,7 @@
             >
               @for (f of availableFolders; track f.id) {
                 <option [value]="f.id">
-                  📁 {{ f.name }}{{ f.client_name ? ' (' + f.client_name + ')' : '' }}
+                  {{ f.parent_id ? '↳ ' : '📁 ' }}{{ f.display_path || f.name }}
                 </option>
               }
             </select>

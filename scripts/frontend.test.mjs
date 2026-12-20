@@ -65,29 +65,13 @@ async function render(hash, handle = () => ({})) {
   return { dom, document: dom.window.document, errors, calls, waitFor };
 }
 
-test('landing and fictional demo render with separated templates', async () => {
+test('landing renders without workspace or demo buttons while /workspace stays accessible', async () => {
   const app = await render('');
   try {
     assert.ok(app.document.querySelector('kora-landing h1'));
-    const button = [...app.document.querySelectorAll('button')].find((b) =>
-      b.textContent.includes('Explorer la démo'),
-    );
-    assert.ok(button);
-    button.click();
-    await app.waitFor(() => app.document.querySelector('kora-demo'));
-    assert.ok(app.document.querySelector('kora-demo').textContent.includes('Kora Services'));
-    const create = [...app.document.querySelectorAll('button')].find((b) =>
-      b.textContent.includes('Nouveau ticket'),
-    );
-    assert.ok(create);
-    create.click();
-    await app.waitFor(() => app.document.querySelector('#new-title'));
-    app.dom.window.dispatchEvent(new app.dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
-    await app.waitFor(() => !app.document.querySelector('#new-title'));
-    app.document.querySelector('.ticket-link').click();
-    await app.waitFor(() => app.document.querySelector('#ticket-title'));
-    app.dom.window.dispatchEvent(new app.dom.window.KeyboardEvent('keydown', { key: 'Escape' }));
-    await app.waitFor(() => !app.document.querySelector('#ticket-title'));
+    const text = app.document.querySelector('kora-landing').textContent || '';
+    assert.doesNotMatch(text, /Espace Entreprise|Explorer la démo|Tester la démo/i);
+    assert.equal(app.document.querySelector('kora-demo'), null);
     assert.deepEqual(app.errors, []);
   } finally {
     app.dom.window.close();

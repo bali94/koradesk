@@ -113,6 +113,15 @@ export class AccountingController {
     return this.service.downloadMissionLetterPdf(req, id, res);
   }
 
+  @Post('mission-letters/:id/save-to-folder')
+  async saveMissionLetterToFolder(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.saveMissionLetterToFolder(req, id, body);
+  }
+
   /* --- 2. Import Massif Factures FNE --- */
   @Get('fne/batches')
   async listFneBatches(@Req() req: TenantRequest, @Query() query: any) {
@@ -132,7 +141,7 @@ export class AccountingController {
   @UseInterceptors(
     FilesInterceptor('files', 100, {
       limits: {
-        fileSize: 10485760,
+        fileSize: 26214400,
         files: 100,
       },
     }),

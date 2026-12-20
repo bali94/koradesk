@@ -71,6 +71,24 @@ export class DocumentController {
     return this.service.listFolderFiles(req, id, query);
   }
 
+  @Get('folders/:id/history')
+  async getFolderHistory(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+  ) {
+    return this.service.getFolderHistory(req, id, query);
+  }
+
+  @Get('folders/:id/history/export')
+  async exportFolderHistoryCsv(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Res() res: any,
+  ) {
+    return this.service.exportFolderHistoryCsv(req, id, res);
+  }
+
   @Post('folders/:id/files')
   @UseInterceptors(
     FilesInterceptor('files', 20, {

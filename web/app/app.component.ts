@@ -1,5 +1,4 @@
 import { Component, inject } from '@angular/core';
-import { DemoComponent } from './features/demo/demo.component';
 import { DemoDialogsComponent } from './features/demo/demo-dialogs.component';
 import { DemoState } from './features/demo/demo.state';
 import { LandingComponent } from './features/landing/landing.component';
@@ -9,7 +8,7 @@ import { LiveApp } from './workspace/workspace.component';
   selector: 'kora-app',
   standalone: true,
   providers: [DemoState],
-  imports: [LiveApp, LandingComponent, DemoComponent, DemoDialogsComponent, PublicSiteComponent],
+  imports: [LiveApp, LandingComponent, DemoDialogsComponent, PublicSiteComponent],
   templateUrl: './app.component.html',
   host: { '(window:keydown.escape)': 'vm.closeDialogs()' },
 })

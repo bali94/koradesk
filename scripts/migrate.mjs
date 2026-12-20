@@ -29,6 +29,7 @@ try {
     ['017', '../api/migrations/017-mission-letter-media-style.sql'],
     ['018', '../api/migrations/018-document-folders.sql'],
     ['019', '../api/migrations/019-audit-2fa-subdomain.sql'],
+    ['020', '../api/migrations/020-client-subfolders.sql'],
   ]) {
     const sql = await readFile(new URL(path, import.meta.url), 'utf8');
     const checksum = createHash('sha256').update(sql).digest('hex');

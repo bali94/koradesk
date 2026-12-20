@@ -2,6 +2,37 @@ import { DatePipe } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { WorkspaceState } from '../../workspace/workspace.state';
 
+type SubfolderDraft = {
+  name: string;
+  folder_kind: string;
+  description: string;
+  selected: boolean;
+  custom?: boolean;
+};
+
+const ACCOUNTING_DEFAULT_SUBFOLDERS: Array<{ name: string; folder_kind: string; description: string }> = [
+  {
+    name: 'FNE',
+    folder_kind: 'fne',
+    description: 'Factures normalisées électroniques (DGI), exports Sage & CSV',
+  },
+  {
+    name: 'Relevés Bancaires',
+    folder_kind: 'bank',
+    description: 'Relevés bancaires, rapprochements et écritures banque',
+  },
+  {
+    name: 'Lettres de mission',
+    folder_kind: 'mission_letters',
+    description: 'Lettres de mission Word / PDF et avenants signés',
+  },
+  {
+    name: 'Historique des modifications',
+    folder_kind: 'history',
+    description: 'Journal automatique de toutes les actions et modifications sur ce client',
+  },
+];
+
 @Component({
   selector: 'kora-documents-page',
   standalone: true,
@@ -16,7 +47,7 @@ export class DocumentsComponent implements OnInit {
   error = '';
   notice = '';
 
-  /* --- Liste des dossiers --- */
+  /* --- Liste des dossiers (racine) --- */
   folders: any[] = [];
   foldersTotal = 0;
   foldersPage = 1;
@@ -24,7 +55,7 @@ export class DocumentsComponent implements OnInit {
   folderSearch = '';
   private searchTimer: any = null;
 
-  /* --- Création / Édition de dossier --- */
+  /* --- Création / Édition de dossier (ou Dossier Client pour cabinet comptable) --- */
   showFolderForm = false;
   editingFolderId: string | null = null;
   draftName = '';
@@ -32,8 +63,19 @@ export class DocumentsComponent implements OnInit {
   draftDescription = '';
   draftAccessScope: 'all' | 'restricted' = 'all';
 
-  /* --- Dossier ouvert (fichiers) --- */
+  /* --- Sous-dossiers automatiques à la création d'un client (cabinet comptable) --- */
+  draftSubfolders: SubfolderDraft[] = [];
+  customSubfolderInput = '';
+  readonly quickSubfolderSuggestions = [
+    'Déclarations TVA',
+    'Bilans & États financiers',
+    'Paie & CNPS',
+    'Juridique / RCCM',
+  ];
+
+  /* --- Dossier ouvert (sous-dossiers + fichiers + historique client) --- */
   activeFolder: any = null;
+  activeSubfolders: any[] = [];
   files: any[] = [];
   filesTotal = 0;
   filesPage = 1;
@@ -43,6 +85,18 @@ export class DocumentsComponent implements OnInit {
   uploadingFiles = false;
   uploadDragOver = false;
   uploadNotes = '';
+
+  /* --- Ajout rapide d'un sous-dossier dans un dossier client ouvert --- */
+  showSubfolderForm = false;
+  newSubfolderName = '';
+  newSubfolderDesc = '';
+
+  /* --- Historique des modifications du client (dans le sous-dossier Historique) --- */
+  historyItems: any[] = [];
+  historyTotal = 0;
+  historyPage = 1;
+  readonly historyPageSize = 25;
+  historyLoading = false;
 
   /* --- Modale Gestion des accès --- */
   accessModalFolder: any = null;
@@ -66,7 +120,17 @@ export class DocumentsComponent implements OnInit {
   }
 
   ngOnInit() {
+    this.resetDraftSubfolders();
     void this.loadFolders(1);
+  }
+
+  private resetDraftSubfolders() {
+    this.draftSubfolders = ACCOUNTING_DEFAULT_SUBFOLDERS.map((s) => ({
+      ...s,
+      selected: true,
+      custom: false,
+    }));
+    this.customSubfolderInput = '';
   }
 
   get foldersPageCount(): number {
@@ -75,6 +139,10 @@ export class DocumentsComponent implements OnInit {
 
   get filesPageCount(): number {
     return Math.max(1, Math.ceil(this.filesTotal / this.filesPageSize));
+  }
+
+  get historyPageCount(): number {
+    return Math.max(1, Math.ceil(this.historyTotal / this.historyPageSize));
   }
 
   get canEditActiveFolder(): boolean {
@@ -86,6 +154,39 @@ export class DocumentsComponent implements OnInit {
     return this.activeFolder?.my_permission === 'manage';
   }
 
+  get isClientRootFolder(): boolean {
+    return (
+      !!this.activeFolder &&
+      !this.activeFolder.parent_id &&
+      (this.activeFolder.folder_kind === 'client' || this.activeSubfolders.length > 0)
+    );
+  }
+
+  get isHistorySubfolder(): boolean {
+    return this.activeFolder?.folder_kind === 'history';
+  }
+
+  get selectedSubfoldersCount(): number {
+    return this.draftSubfolders.filter((s) => s.selected).length;
+  }
+
+  folderIcon(kind?: string): string {
+    switch (kind) {
+      case 'client':
+        return '🏢';
+      case 'fne':
+        return '📄';
+      case 'bank':
+        return '🏦';
+      case 'mission_letters':
+        return '📑';
+      case 'history':
+        return '🕒';
+      default:
+        return '📁';
+    }
+  }
+
   formatSize(bytes: number | string | null | undefined): string {
     const b = Number(bytes) || 0;
     if (b < 1024) return `${b} o`;
@@ -95,6 +196,7 @@ export class DocumentsComponent implements OnInit {
 
   fileIcon(filename: string, source?: string): string {
     if (source === 'fne_sage' || source === 'bank_sage') return '⚙️';
+    if (source === 'letter_pdf' || source === 'letter_docx') return '📑';
     const lower = String(filename || '').toLowerCase();
     if (lower.endsWith('.pdf')) return '📄';
     if (lower.endsWith('.doc') || lower.endsWith('.docx')) return '📝';
@@ -114,8 +216,25 @@ export class DocumentsComponent implements OnInit {
         return 'Banque · Sage';
       case 'bank_csv':
         return 'Banque · CSV';
+      case 'letter_pdf':
+        return 'Lettre · PDF';
+      case 'letter_docx':
+        return 'Lettre · Word';
       default:
         return 'Importé';
+    }
+  }
+
+  moduleBadge(mod: string): string {
+    switch (mod) {
+      case 'cabinet':
+        return '🏛️ Cabinet';
+      case 'security':
+        return '🔐 Accès';
+      case 'documents':
+        return '🗂️ Dossiers';
+      default:
+        return '⚙️ Système';
     }
   }
 
@@ -153,9 +272,44 @@ export class DocumentsComponent implements OnInit {
     this.draftClientName = '';
     this.draftDescription = '';
     this.draftAccessScope = 'all';
+    this.resetDraftSubfolders();
     this.showFolderForm = !this.showFolderForm;
     this.error = '';
     this.sync();
+  }
+
+  toggleDraftSubfolder(item: SubfolderDraft) {
+    item.selected = !item.selected;
+    this.sync();
+  }
+
+  addCustomSubfolder(presetName?: string) {
+    const raw = (presetName ?? this.customSubfolderInput).trim();
+    if (!raw) return;
+    const exists = this.draftSubfolders.find(
+      (s) => s.name.toLowerCase() === raw.toLowerCase(),
+    );
+    if (exists) {
+      exists.selected = true;
+    } else {
+      this.draftSubfolders = [
+        ...this.draftSubfolders,
+        { name: raw.slice(0, 100), folder_kind: 'custom', description: '', selected: true, custom: true },
+      ];
+    }
+    if (!presetName) this.customSubfolderInput = '';
+    this.sync();
+  }
+
+  removeCustomSubfolder(index: number) {
+    this.draftSubfolders = this.draftSubfolders.filter((_, i) => i !== index);
+    this.sync();
+  }
+
+  hasSuggestionAdded(name: string): boolean {
+    return this.draftSubfolders.some(
+      (s) => s.name.toLowerCase() === name.toLowerCase() && s.selected,
+    );
   }
 
   startEditFolder(folder: any) {
@@ -172,33 +326,64 @@ export class DocumentsComponent implements OnInit {
   async saveFolder(event: Event) {
     event.preventDefault();
     if (!this.draftName.trim()) {
-      this.error = 'Veuillez saisir un nom de dossier.';
+      this.error = this.vm.isAccountingOrg
+        ? 'Veuillez saisir le nom du client.'
+        : 'Veuillez saisir un nom de dossier.';
       return;
     }
     this.busy = true;
     this.error = '';
     this.notice = '';
     this.sync();
-    const payload = {
+
+    const isAccountingNewClient = !this.editingFolderId && this.vm.isAccountingOrg;
+    const selectedSubs = isAccountingNewClient
+      ? this.draftSubfolders
+          .filter((s) => s.selected)
+          .map((s) => ({
+            name: s.name,
+            folder_kind: s.folder_kind,
+            description: s.description,
+          }))
+      : [];
+
+    const payload: any = {
       name: this.draftName.trim(),
-      client_name: this.draftClientName.trim(),
+      client_name: isAccountingNewClient
+        ? this.draftName.trim()
+        : this.draftClientName.trim(),
       description: this.draftDescription.trim(),
       access_scope: this.draftAccessScope,
     };
+
+    if (isAccountingNewClient) {
+      payload.folder_kind = 'client';
+      payload.subfolders = selectedSubs;
+    }
+
     try {
       if (this.editingFolderId) {
-        await this.vm.api(`documents/folders/${this.editingFolderId}`, 'PATCH', payload);
+        const editedId = this.editingFolderId;
+        await this.vm.api(`documents/folders/${editedId}`, 'PATCH', payload);
         this.notice = `Dossier « ${payload.name} » mis à jour.`;
-        if (this.activeFolder?.id === this.editingFolderId) {
+        if (this.activeFolder?.id === editedId) {
           this.activeFolder = { ...this.activeFolder, ...payload };
         }
+        this.showFolderForm = false;
+        this.editingFolderId = null;
+        await this.loadFolders(this.foldersPage);
       } else {
         const created = await this.vm.api('documents/folders', 'POST', payload);
-        this.notice = `Dossier « ${created.name} » créé !`;
+        this.showFolderForm = false;
+        this.editingFolderId = null;
+        if (isAccountingNewClient && created?.id) {
+          await this.openFolder(created, 1);
+          this.notice = `Dossier client « ${created.name} » créé avec ${created.subfolder_count || selectedSubs.length} sous-dossier(s) !`;
+        } else {
+          this.notice = `Dossier « ${created.name} » créé !`;
+          await this.loadFolders(1);
+        }
       }
-      this.showFolderForm = false;
-      this.editingFolderId = null;
-      await this.loadFolders(this.editingFolderId ? this.foldersPage : 1);
     } catch (e: any) {
       this.error = e?.message || 'Impossible d’enregistrer le dossier.';
     } finally {
@@ -207,10 +392,42 @@ export class DocumentsComponent implements OnInit {
     }
   }
 
+  async createSubfolderInActive(event: Event) {
+    event.preventDefault();
+    if (!this.activeFolder || !this.newSubfolderName.trim()) return;
+    this.busy = true;
+    this.error = '';
+    this.notice = '';
+    this.sync();
+    try {
+      const created = await this.vm.api('documents/folders', 'POST', {
+        parent_id: this.activeFolder.id,
+        name: this.newSubfolderName.trim(),
+        description: this.newSubfolderDesc.trim(),
+        folder_kind: 'custom',
+      });
+      this.newSubfolderName = '';
+      this.newSubfolderDesc = '';
+      this.showSubfolderForm = false;
+      await this.openFolder(this.activeFolder, this.filesPage);
+      this.notice = `Sous-dossier « ${created.name} » ajouté !`;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de créer ce sous-dossier.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
   async deleteFolder(folder: any) {
+    const label = folder.parent_id ? 'le sous-dossier' : 'le dossier';
+    const extra =
+      !folder.parent_id && folder.subfolder_count
+        ? ` ses ${folder.subfolder_count} sous-dossier(s) et`
+        : '';
     if (
       !confirm(
-        `Supprimer le dossier « ${folder.name} » et ses ${folder.file_count || 0} document(s) ?`,
+        `Supprimer ${label} « ${folder.name} »,${extra} ses ${folder.file_count || 0} document(s) ?`,
       )
     ) {
       return;
@@ -220,15 +437,22 @@ export class DocumentsComponent implements OnInit {
     this.sync();
     try {
       await this.vm.api(`documents/folders/${folder.id}`, 'DELETE');
-      this.folders = this.folders.filter((f) => f.id !== folder.id);
-      this.foldersTotal = Math.max(0, this.foldersTotal - 1);
-      if (this.activeFolder?.id === folder.id) {
-        this.activeFolder = null;
-        this.files = [];
+      if (folder.parent_id && this.activeFolder?.id === folder.parent_id) {
+        this.activeSubfolders = this.activeSubfolders.filter((s) => s.id !== folder.id);
+        this.notice = `Sous-dossier « ${folder.name} » supprimé.`;
+        this.sync();
+      } else {
+        this.folders = this.folders.filter((f) => f.id !== folder.id);
+        this.foldersTotal = Math.max(0, this.foldersTotal - 1);
+        if (this.activeFolder?.id === folder.id) {
+          this.activeFolder = null;
+          this.activeSubfolders = [];
+          this.files = [];
+        }
+        this.notice = `Dossier « ${folder.name} » supprimé.`;
+        this.sync();
+        await this.loadFolders(this.foldersPage);
       }
-      this.notice = `Dossier « ${folder.name} » supprimé.`;
-      this.sync();
-      await this.loadFolders(this.foldersPage);
     } catch (e: any) {
       this.error = e?.message || 'Suppression du dossier impossible.';
     } finally {
@@ -237,11 +461,12 @@ export class DocumentsComponent implements OnInit {
     }
   }
 
-  /* --- Ouverture d'un dossier & Gestion des fichiers --- */
+  /* --- Ouverture d'un dossier / sous-dossier --- */
   async openFolder(folder: any, page = 1) {
     this.busy = true;
     this.error = '';
     this.notice = '';
+    this.showSubfolderForm = false;
     this.sync();
     try {
       const qs = new URLSearchParams({
@@ -251,9 +476,16 @@ export class DocumentsComponent implements OnInit {
       if (this.fileSearch.trim()) qs.set('q', this.fileSearch.trim());
       const data = await this.vm.api(`documents/folders/${folder.id}/files?${qs.toString()}`);
       this.activeFolder = data.folder;
+      this.activeSubfolders = Array.isArray(data.subfolders) ? data.subfolders : [];
       this.files = data.items || [];
       this.filesTotal = data.total ?? this.files.length;
       this.filesPage = data.page ?? page;
+      this.historyItems = [];
+      this.historyTotal = 0;
+
+      if (this.activeFolder?.folder_kind === 'history') {
+        void this.loadFolderHistory(1);
+      }
     } catch (e: any) {
       this.error = e?.message || 'Impossible d’ouvrir ce dossier.';
     } finally {
@@ -262,12 +494,74 @@ export class DocumentsComponent implements OnInit {
     }
   }
 
+  async openParentFolder() {
+    if (!this.activeFolder?.parent_id) {
+      this.closeFolder();
+      return;
+    }
+    this.fileSearch = '';
+    await this.openFolder({ id: this.activeFolder.parent_id }, 1);
+  }
+
   closeFolder() {
     this.activeFolder = null;
+    this.activeSubfolders = [];
     this.files = [];
+    this.historyItems = [];
+    this.historyTotal = 0;
     this.fileSearch = '';
     this.uploadNotes = '';
+    this.showSubfolderForm = false;
     void this.loadFolders(this.foldersPage);
+  }
+
+  async loadFolderHistory(page = 1) {
+    if (!this.activeFolder) return;
+    this.historyLoading = true;
+    this.sync();
+    try {
+      const qs = new URLSearchParams({
+        page: String(page),
+        pageSize: String(this.historyPageSize),
+      });
+      const data = await this.vm.api(
+        `documents/folders/${this.activeFolder.id}/history?${qs.toString()}`,
+      );
+      this.historyItems = data.items || [];
+      this.historyTotal = data.total ?? this.historyItems.length;
+      this.historyPage = data.page ?? page;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger l’historique du client.';
+    } finally {
+      this.historyLoading = false;
+      this.sync();
+    }
+  }
+
+  async downloadFolderHistoryCsv() {
+    if (!this.activeFolder) return;
+    this.busy = true;
+    this.error = '';
+    this.sync();
+    try {
+      const blob = await this.vm.api(`documents/folders/${this.activeFolder.id}/history/export`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeName = String(
+        this.activeFolder.client_name || this.activeFolder.parent_name || 'client',
+      ).replace(/[^a-zA-Z0-9_-]+/g, '_');
+      a.download = `Historique_${safeName}_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      this.error = e?.message || 'Export CSV de l’historique impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
   }
 
   onFileSearchInput(value: string) {
@@ -417,12 +711,16 @@ export class DocumentsComponent implements OnInit {
         access_scope: this.accessScopeDraft,
         grants,
       });
-      this.notice = `Accès du dossier « ${this.accessModalFolder.name} » mis à jour !`;
+      this.notice = `Accès du dossier « ${this.accessModalFolder.name} » (et ses sous-dossiers) mis à jour !`;
       if (this.activeFolder?.id === this.accessModalFolder.id) {
         this.activeFolder = { ...this.activeFolder, access_scope: this.accessScopeDraft };
       }
       this.accessModalFolder = null;
-      await this.loadFolders(this.foldersPage);
+      if (this.activeFolder) {
+        await this.openFolder(this.activeFolder, this.filesPage);
+      } else {
+        await this.loadFolders(this.foldersPage);
+      }
     } catch (e: any) {
       this.error = e?.message || 'Impossible d’enregistrer les droits d’accès.';
     } finally {

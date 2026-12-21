@@ -66,6 +66,31 @@ export class AccountingController {
     return this.service.uploadLetterMedia(req, file);
   }
 
+  /* --- Profils Clients (réutilisables pour Lettres de mission, FNE, Banque) --- */
+  @Get('clients')
+  async listClientProfiles(@Req() req: TenantRequest, @Query() query: any) {
+    return this.service.listClientProfiles(req, query);
+  }
+
+  @Post('clients')
+  async createClientProfile(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.createClientProfile(req, body);
+  }
+
+  @Patch('clients/:id')
+  async updateClientProfile(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateClientProfile(req, id, body);
+  }
+
+  @Delete('clients/:id')
+  async deleteClientProfile(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.deleteClientProfile(req, id);
+  }
+
   @Get('mission-letters')
   async listMissionLetters(@Req() req: TenantRequest, @Query() query: any) {
     return this.service.listMissionLetters(req, query);
@@ -173,6 +198,25 @@ export class AccountingController {
     return this.service.deleteFneInvoice(req, id);
   }
 
+  @Get('fne/batches/:id/analysis')
+  async getFneBatchAnalysis(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+  ) {
+    return this.service.getFneBatchAnalysis(req, id, query);
+  }
+
+  @Get('fne/batches/:id/analysis/pdf')
+  async downloadFneBatchAnalysisPdf(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+    @Res() res: any,
+  ) {
+    return this.service.downloadFneBatchAnalysisPdf(req, id, query, res);
+  }
+
   @Get('fne/batches/:id/export')
   async exportFneBatch(
     @Req() req: TenantRequest,
@@ -244,6 +288,25 @@ export class AccountingController {
   @Delete('bank/statements/:id')
   async deleteBankStatement(@Req() req: TenantRequest, @Param('id') id: string) {
     return this.service.deleteBankStatement(req, id);
+  }
+
+  @Get('bank/statements/:id/analysis')
+  async getBankStatementAnalysis(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+  ) {
+    return this.service.getBankStatementAnalysis(req, id, query);
+  }
+
+  @Get('bank/statements/:id/analysis/pdf')
+  async downloadBankStatementAnalysisPdf(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+    @Res() res: any,
+  ) {
+    return this.service.downloadBankStatementAnalysisPdf(req, id, query, res);
   }
 
   @Get('bank/statements/:id/export')

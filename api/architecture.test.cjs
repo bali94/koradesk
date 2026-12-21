@@ -25,6 +25,10 @@ const { isAllowedCorsOrigin } = require('../api-dist/src/bootstrap');
 const {
   parseFneInvoiceText,
   parseFneUploadedFile,
+  computeFneBatchAnalysis,
+  buildFneAnalysisPdf,
+  computeBankStatementAnalysis,
+  buildBankAnalysisPdf,
   parseBankStatementText,
   numberToFrenchWords,
   buildMissionLetterDocx,
@@ -491,4 +495,298 @@ test('FNE multi-format parser extracts invoices from CSV, Excel XLSX, JSON, XML 
     dummyPdf,
   );
   assert.equal(zipRes.length, 3);
+});
+
+test('FNE batch analysis computes TVA DGI, top tiers by NCC, balanced SYSCOHADA ledger and PDF report', async () => {
+  const analysis = computeFneBatchAnalysis(
+    { id: 'b1', dossier_name: 'DISMA-CI', dossier_ncc: '0601425B' },
+    [
+      {
+        invoice_number: '0409942R26000000010',
+        invoice_date: '2026-01-05',
+        direction: 'purchase',
+        supplier_name: 'LESAFFRE IVOIRE',
+        supplier_ncc: '0409942R',
+        client_name: 'DISMA-CI',
+        client_ncc: '0601425B',
+        payment_mode: 'Chèque',
+        total_ht: 2400000,
+        total_tva: 0,
+        other_taxes: 0,
+        total_ttc: 2400000,
+        tva_category: 'TVA exo.conv 0% - C',
+        tva_rate: 0,
+        account_code: '601100',
+        third_party_account: '4010409942',
+        is_asset_alert: false,
+        arithmetic_ok: true,
+        is_duplicate: false,
+      },
+      {
+        invoice_number: '0175265N26000002252',
+        invoice_date: '2026-01-07',
+        direction: 'purchase',
+        supplier_name: 'SOCIAM',
+        supplier_ncc: '0175265N',
+        client_name: 'DISMA-CI',
+        client_ncc: '0601425B',
+        payment_mode: 'Chèque',
+        total_ht: 309322,
+        total_tva: 55678,
+        other_taxes: 0,
+        total_ttc: 365000,
+        tva_category: 'TVA normal 18% - A',
+        tva_rate: 18,
+        account_code: '244100',
+        third_party_account: '4010175265',
+        is_asset_alert: true,
+        arithmetic_ok: true,
+        is_duplicate: false,
+      },
+      {
+        invoice_number: '0601425B26000000099',
+        invoice_date: '2026-01-12',
+        direction: 'sale',
+        supplier_name: 'DISMA-CI',
+        supplier_ncc: '0601425B',
+        client_name: 'SUPERMARCHE ABIDJAN',
+        client_ncc: '9988776A',
+        payment_mode: 'Virement',
+        total_ht: 4000000,
+        total_tva: 720000,
+        other_taxes: 0,
+        total_ttc: 4720000,
+        tva_category: 'TVA normal 18% - A',
+        tva_rate: 18,
+        account_code: '701100',
+        third_party_account: '4119988776',
+        is_asset_alert: false,
+        arithmetic_ok: true,
+        is_duplicate: false,
+      },
+    ],
+  );
+
+  assert.equal(analysis.kpis.valid_count, 3);
+  assert.equal(analysis.kpis.tva_collected, 720000);
+  assert.equal(analysis.kpis.tva_deductible, 55678);
+  assert.equal(analysis.kpis.tva_net_payable, 664322);
+  assert.equal(analysis.kpis.assets_count, 1);
+  assert.equal(analysis.syscohada_balance.balanced, true);
+  assert.equal(analysis.syscohada_balance.total_debit, analysis.syscohada_balance.total_credit);
+  assert.equal(analysis.top_suppliers.length, 2);
+  assert.equal(analysis.top_clients.length, 1);
+
+  const pdf = await buildFneAnalysisPdf(analysis, 'EXPERTIZ POOL');
+  assert.ok(Buffer.isBuffer(pdf) && pdf.length > 2000);
+  assert.equal(pdf.subarray(0, 5).toString('utf8'), '%PDF-');
+
+  // Verify period filters (year, quarter, month, custom date range) & yearly aggregation
+  const multiYearInvoices = [
+    {
+      invoice_number: 'Y25-1',
+      invoice_date: '2025-11-15',
+      direction: 'purchase',
+      supplier_name: 'SUP25',
+      supplier_ncc: '1111111A',
+      total_ht: 100000,
+      total_tva: 18000,
+      total_ttc: 118000,
+      tva_rate: 18,
+      account_code: '601100',
+      arithmetic_ok: true,
+    },
+    {
+      invoice_number: 'Y26-Q1',
+      invoice_date: '2026-02-10',
+      direction: 'sale',
+      client_name: 'CLI26',
+      client_ncc: '2222222B',
+      total_ht: 500000,
+      total_tva: 90000,
+      total_ttc: 590000,
+      tva_rate: 18,
+      account_code: '701100',
+      arithmetic_ok: true,
+    },
+    {
+      invoice_number: 'Y26-Q3',
+      invoice_date: '2026-08-20',
+      direction: 'sale',
+      client_name: 'CLI26',
+      client_ncc: '2222222B',
+      total_ht: 200000,
+      total_tva: 36000,
+      total_ttc: 236000,
+      tva_rate: 18,
+      account_code: '701100',
+      arithmetic_ok: true,
+    },
+  ];
+  const allAgg = computeFneBatchAnalysis({ id: 'b2', dossier_name: 'TEST' }, multiYearInvoices);
+  assert.deepEqual(allAgg.available_years, ['2026', '2025']);
+  assert.equal(allAgg.yearly.length, 2);
+
+  const y2026 = computeFneBatchAnalysis({ id: 'b2', dossier_name: 'TEST' }, multiYearInvoices, {
+    period: 'year',
+    year: '2026',
+  });
+  assert.equal(y2026.kpis.valid_count, 2);
+  assert.equal(y2026.period_label, 'Année 2026');
+
+  const q1 = computeFneBatchAnalysis({ id: 'b2', dossier_name: 'TEST' }, multiYearInvoices, {
+    period: 'quarter',
+    year: '2026',
+    quarter: '1',
+  });
+  assert.equal(q1.kpis.valid_count, 1);
+  assert.equal(q1.kpis.sales_ht, 500000);
+
+  const customRange = computeFneBatchAnalysis({ id: 'b2', dossier_name: 'TEST' }, multiYearInvoices, {
+    period: 'custom',
+    dateFrom: '2026-01-01',
+    dateTo: '2026-03-31',
+  });
+  assert.equal(customRange.kpis.valid_count, 1);
+
+  // Verify FNE DGI cash risk >= 250k + FNE <-> Bank cross-check
+  const cashAndCross = computeFneBatchAnalysis(
+    { id: 'b3', dossier_name: 'DISMA-CI' },
+    [
+      {
+        invoice_number: 'CASH-1',
+        invoice_date: '2026-01-10',
+        direction: 'purchase',
+        supplier_name: 'FOURN CASH',
+        supplier_ncc: '1234567A',
+        payment_mode: 'Espèces',
+        total_ht: 300000,
+        total_tva: 54000,
+        total_ttc: 354000,
+        tva_rate: 18,
+        account_code: '601100',
+        arithmetic_ok: true,
+      },
+      {
+        invoice_number: 'PAID-1',
+        invoice_date: '2026-01-11',
+        direction: 'purchase',
+        supplier_name: 'FOURN VIR',
+        supplier_ncc: '7654321B',
+        payment_mode: 'Virement',
+        total_ht: 1000000,
+        total_tva: 180000,
+        total_ttc: 1180000,
+        tva_rate: 18,
+        account_code: '601100',
+        arithmetic_ok: true,
+      },
+    ],
+    { period: 'all' },
+    {
+      statementsCount: 1,
+      operations: [{ date: '2026-01-15', debit: 1180000, credit: 0, description: 'VIREMENT FOURN' }],
+    },
+  );
+  assert.equal(cashAndCross.audit_insights.cash_risk_count, 1);
+  assert.equal(cashAndCross.bank_cross_check.matched_count, 1);
+  assert.equal(cashAndCross.bank_cross_check.unmatched_count, 1);
+});
+
+test('Bank statement analysis computes TOB 10% audit, duplicates, cheques, cashflow curve and PDF report', async () => {
+  const stmt = {
+    id: 'st1',
+    dossier_name: 'DISMA-CI',
+    bank_name: 'BANQUE ATLANTIQUE',
+    account_number: 'CI0340100100123456789012',
+    pages_found: 8,
+    pages_expected: 9,
+    missing_pages: [5],
+    closing_balance: 15000000,
+    operations: [
+      {
+        index: 1,
+        date: '2026-01-05',
+        value_date: '2026-01-05',
+        description: 'VERSEMENT ESPECES DONT 100 F TIMBRE',
+        reference: 'V01',
+        cheque_number: '',
+        debit: 0,
+        credit: 2000000,
+        suggested_account: '411100',
+        stamp_duty: 100,
+        category: 'Encaissement',
+      },
+      {
+        index: 2,
+        date: '2026-01-10',
+        value_date: '2026-01-10',
+        description: 'PAIEMENT CHEQUE 0001045',
+        reference: 'CHQ1045',
+        cheque_number: '0001045',
+        debit: 500000,
+        credit: 0,
+        suggested_account: '401100',
+        stamp_duty: 0,
+        category: 'Règlement',
+      },
+      {
+        index: 3,
+        date: '2026-01-11',
+        value_date: '2026-01-11',
+        description: 'VIREMENT FOURNISSEUR BIS',
+        reference: 'VIR2',
+        cheque_number: '',
+        debit: 500000,
+        credit: 0,
+        suggested_account: '401100',
+        stamp_duty: 0,
+        category: 'Règlement',
+      },
+      {
+        index: 4,
+        date: '2026-01-31',
+        value_date: '2026-01-31',
+        description: 'FRAIS TENUE DE COMPTE',
+        reference: 'FR1',
+        cheque_number: '',
+        debit: 100000,
+        credit: 0,
+        suggested_account: '631800',
+        stamp_duty: 0,
+        category: 'Frais bancaires',
+      },
+      {
+        index: 5,
+        date: '2026-01-31',
+        value_date: '2026-01-31',
+        description: 'MONTANT DE LA TAXE DUE TOB',
+        reference: 'TOB1',
+        cheque_number: '',
+        debit: 10000,
+        credit: 0,
+        suggested_account: '445400',
+        stamp_duty: 0,
+        category: 'Taxe TOB',
+      },
+    ],
+  };
+
+  const analysis = computeBankStatementAnalysis(stmt, [stmt], { period: 'year', year: '2026' });
+  assert.equal(analysis.kpis.operations_count, 5);
+  assert.equal(analysis.kpis.bank_fees_total, 100000);
+  assert.equal(analysis.kpis.tob_total, 10000);
+  assert.equal(analysis.kpis.expected_tob_10pct, 10000);
+  assert.equal(analysis.kpis.tob_gap, 0);
+  assert.equal(analysis.kpis.stamp_duty_total, 100);
+  assert.equal(analysis.kpis.cheques_count, 1);
+  assert.equal(analysis.kpis.duplicate_suspects_count, 1);
+  assert.equal(analysis.kpis.high_cash_count, 1);
+  assert.equal(analysis.syscohada_balance.balanced, true);
+  assert.ok(analysis.cashflow_curve.length >= 3);
+  assert.equal(analysis.yearly.length, 1);
+
+  const pdf = await buildBankAnalysisPdf(analysis, 'EXPERTIZ POOL');
+  assert.ok(Buffer.isBuffer(pdf) && pdf.length > 2000);
+  assert.equal(pdf.subarray(0, 5).toString('utf8'), '%PDF-');
 });

@@ -1,6 +1,8 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 import { WorkspaceState } from '../../workspace/workspace.state';
+import { BankChartsComponent } from './bank-charts.component';
+import { FneChartsComponent } from './fne-charts.component';
 import {
   plainBulletsToRichHtml,
   plainParagraphsToRichHtml,
@@ -43,8 +45,9 @@ const SECTOR_PRESETS: Record<string, { specificities: string; controls: string }
 @Component({
   selector: 'kora-accounting-page',
   standalone: true,
-  imports: [DatePipe, RichEditorComponent],
+  imports: [DatePipe, RichEditorComponent, FneChartsComponent, BankChartsComponent],
   templateUrl: './accounting.component.html',
+  host: { '(document:keydown.escape)': 'closeActionMenu()' },
 })
 export class AccountingComponent implements OnInit {
   readonly vm = inject(WorkspaceState);
@@ -57,6 +60,50 @@ export class AccountingComponent implements OnInit {
   private lettersLoaded = false;
   private fneLoaded = false;
   private bankLoaded = false;
+
+  /* --- Menu déroulant d'actions (positionné au viewport pour ne jamais être coupé) --- */
+  openActionMenuKey: string | null = null;
+  actionMenuPos: { top: number | null; bottom: number | null; right: number } = {
+    top: 0,
+    bottom: null,
+    right: 0,
+  };
+
+  toggleActionMenu(key: string, event: MouseEvent, estimatedHeight = 290) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.openActionMenuKey === key) {
+      this.openActionMenuKey = null;
+      this.sync();
+      return;
+    }
+    const target = event.currentTarget as HTMLElement | null;
+    const btn = target ?? ((event.target as HTMLElement | null)?.closest('button') as HTMLElement | null);
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const spaceBelow = vh - rect.bottom;
+      const openUp = spaceBelow < estimatedHeight && rect.top > spaceBelow;
+      this.actionMenuPos = {
+        top: openUp ? null : Math.min(vh - 60, rect.bottom + 6),
+        bottom: openUp ? Math.max(8, vh - rect.top + 6) : null,
+        right: Math.max(8, vw - rect.right),
+      };
+    }
+    this.openActionMenuKey = key;
+    this.sync();
+  }
+
+  closeActionMenu(event?: Event) {
+    if (event) {
+      event.stopPropagation();
+    }
+    if (this.openActionMenuKey !== null) {
+      this.openActionMenuKey = null;
+      this.sync();
+    }
+  }
 
   private sync() {
     try {
@@ -176,7 +223,303 @@ export class AccountingComponent implements OnInit {
 
   ngOnInit() {
     this.draftCabinetName = this.vm.currentOrgName;
-    void Promise.all([this.loadLetterDefaults(), this.loadLetters(1)]);
+    void Promise.all([this.loadLetterDefaults(), this.loadLetters(1), this.loadClientProfiles()]);
+  }
+
+  /* --- Profils Clients (logo, photos, infos réutilisables) --- */
+  showClientProfiles = false;
+  clientProfiles: any[] = [];
+  clientProfilesLoading = false;
+  clientProfileSearch = '';
+  showClientProfileForm = false;
+  editingClientProfileId: string | null = null;
+  savingClientProfile = false;
+  uploadingProfileLogo = false;
+  uploadingProfileImage = false;
+  selectedLetterClientProfileId = '';
+
+  cpName = '';
+  cpSubtitle = '';
+  cpLegalForm = 'SARL';
+  cpNcc = '';
+  cpRccm = '';
+  cpAddress = '';
+  cpPhone = '';
+  cpEmail = '';
+  cpDirectorTitle = 'Monsieur le Gérant';
+  cpDirectorName = '';
+  cpSector = 'Commerce & Distribution';
+  cpActivityDesc = '';
+  cpLogoMediaId: string | null = null;
+  cpLogoUrl = '';
+  cpImages: Array<{ id: string; url: string }> = [];
+
+  get filteredClientProfiles(): any[] {
+    const q = this.clientProfileSearch.trim().toLowerCase();
+    if (!q) return this.clientProfiles;
+    return this.clientProfiles.filter(
+      (c) =>
+        String(c.client_name || '').toLowerCase().includes(q) ||
+        String(c.client_ncc || '').toLowerCase().includes(q) ||
+        String(c.director_name || '').toLowerCase().includes(q) ||
+        String(c.activity_sector || '').toLowerCase().includes(q),
+    );
+  }
+
+  async loadClientProfiles() {
+    this.clientProfilesLoading = true;
+    try {
+      const res = await this.vm.api('accounting/clients');
+      this.clientProfiles = res.items || [];
+    } catch {
+      // non-blocking
+    } finally {
+      this.clientProfilesLoading = false;
+      this.sync();
+    }
+  }
+
+  openNewClientProfileForm() {
+    this.editingClientProfileId = null;
+    this.cpName = '';
+    this.cpSubtitle = '';
+    this.cpLegalForm = 'SARL';
+    this.cpNcc = '';
+    this.cpRccm = '';
+    this.cpAddress = '';
+    this.cpPhone = '';
+    this.cpEmail = '';
+    this.cpDirectorTitle = 'Monsieur le Gérant';
+    this.cpDirectorName = '';
+    this.cpSector = 'Commerce & Distribution';
+    this.cpActivityDesc = '';
+    this.cpLogoMediaId = null;
+    this.cpLogoUrl = '';
+    this.cpImages = [];
+    this.showClientProfileForm = true;
+    this.showClientProfiles = true;
+    this.sync();
+  }
+
+  startEditClientProfile(p: any) {
+    this.editingClientProfileId = p.id;
+    this.cpName = p.client_name || '';
+    this.cpSubtitle = p.client_subtitle || '';
+    this.cpLegalForm = p.legal_form || 'SARL';
+    this.cpNcc = p.client_ncc || '';
+    this.cpRccm = p.client_rccm || '';
+    this.cpAddress = p.client_address || '';
+    this.cpPhone = p.client_phone || '';
+    this.cpEmail = p.client_email || '';
+    this.cpDirectorTitle = p.director_title || 'Monsieur le Gérant';
+    this.cpDirectorName = p.director_name || '';
+    this.cpSector = p.activity_sector || 'Commerce & Distribution';
+    this.cpActivityDesc = p.activity_description || '';
+    this.cpLogoMediaId = p.logo_media_id || null;
+    this.cpLogoUrl = p.logo_url || '';
+    this.cpImages = Array.isArray(p.images) ? p.images.map((i: any) => ({ ...i })) : [];
+    this.showClientProfileForm = true;
+    this.showClientProfiles = true;
+    this.sync();
+  }
+
+  async onProfileLogoSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    this.uploadingProfileLogo = true;
+    this.error = '';
+    this.sync();
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await this.vm.api('accounting/media', 'POST', fd);
+      this.cpLogoMediaId = res.id;
+      this.cpLogoUrl = res.url;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de téléverser le logo client.';
+    } finally {
+      this.uploadingProfileLogo = false;
+      this.sync();
+    }
+  }
+
+  async onProfileImagesSelected(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const files = input.files ? Array.from(input.files) : [];
+    input.value = '';
+    if (!files.length) return;
+    const slots = Math.max(0, 3 - this.cpImages.length);
+    if (!slots) {
+      this.error = 'Maximum 3 photos par profil client.';
+      this.sync();
+      return;
+    }
+    this.uploadingProfileImage = true;
+    this.error = '';
+    this.sync();
+    try {
+      for (const file of files.slice(0, slots)) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await this.vm.api('accounting/media', 'POST', fd);
+        this.cpImages = [...this.cpImages, { id: res.id, url: res.url }];
+      }
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de téléverser la photo.';
+    } finally {
+      this.uploadingProfileImage = false;
+      this.sync();
+    }
+  }
+
+  removeProfileImage(idx: number) {
+    this.cpImages = this.cpImages.filter((_, i) => i !== idx);
+    this.sync();
+  }
+
+  async saveClientProfile(event: Event) {
+    event.preventDefault();
+    if (!this.cpName.trim()) {
+      this.error = 'Veuillez saisir la raison sociale du client.';
+      return;
+    }
+    this.savingClientProfile = true;
+    this.error = '';
+    this.notice = '';
+    this.sync();
+    const payload = {
+      client_name: this.cpName.trim(),
+      client_subtitle: this.cpSubtitle.trim(),
+      legal_form: this.cpLegalForm,
+      client_ncc: this.cpNcc.trim(),
+      client_rccm: this.cpRccm.trim(),
+      client_address: this.cpAddress.trim(),
+      client_phone: this.cpPhone.trim(),
+      client_email: this.cpEmail.trim(),
+      director_title: this.cpDirectorTitle.trim(),
+      director_name: this.cpDirectorName.trim(),
+      activity_sector: this.cpSector,
+      activity_description: this.cpActivityDesc.trim(),
+      logo_media_id: this.cpLogoMediaId,
+      image_media_ids: this.cpImages.map((i) => i.id).slice(0, 3),
+    };
+    try {
+      if (this.editingClientProfileId) {
+        await this.vm.api(`accounting/clients/${this.editingClientProfileId}`, 'PATCH', payload);
+        this.notice = `Profil client « ${payload.client_name} » mis à jour !`;
+      } else {
+        await this.vm.api('accounting/clients', 'POST', payload);
+        this.notice = `Profil client « ${payload.client_name} » enregistré !`;
+      }
+      this.showClientProfileForm = false;
+      this.editingClientProfileId = null;
+      await this.loadClientProfiles();
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’enregistrer le profil client.';
+    } finally {
+      this.savingClientProfile = false;
+      this.sync();
+    }
+  }
+
+  async deleteClientProfile(p: any) {
+    if (!confirm(`Supprimer le profil client « ${p.client_name} » ?`)) return;
+    this.busy = true;
+    this.error = '';
+    this.sync();
+    try {
+      await this.vm.api(`accounting/clients/${p.id}`, 'DELETE');
+      this.clientProfiles = this.clientProfiles.filter((x) => x.id !== p.id);
+      if (this.selectedLetterClientProfileId === p.id) this.selectedLetterClientProfileId = '';
+      this.notice = `Profil client « ${p.client_name} » supprimé.`;
+    } catch (e: any) {
+      this.error = e?.message || 'Suppression du profil impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  applyClientProfileToLetter(profileId: string, openForm = false) {
+    this.selectedLetterClientProfileId = profileId;
+    const p = this.clientProfiles.find((c) => c.id === profileId);
+    if (!p) return;
+    this.draftClientName = p.client_name || '';
+    this.draftClientSubtitle = p.client_subtitle || '';
+    this.draftLegalForm = p.legal_form || 'SARL';
+    this.draftClientNcc = p.client_ncc || '';
+    this.draftClientRccm = p.client_rccm || '';
+    this.draftClientAddress = p.client_address || '';
+    this.draftDirectorTitle = p.director_title || 'Monsieur le Gérant';
+    this.draftDirectorName = p.director_name || '';
+    if (p.activity_sector) this.applySectorPreset(p.activity_sector);
+    if (p.activity_description) this.draftActivityDesc = p.activity_description;
+    this.draftClientLogoMediaId = p.logo_media_id || null;
+    this.draftClientLogoUrl = p.logo_url || '';
+    this.draftClientImages = Array.isArray(p.images) ? p.images.map((i: any) => ({ ...i })) : [];
+    if (openForm) {
+      this.editingLetterId = null;
+      this.editingLetterRef = '';
+      this.draftReference = '';
+      if (!this.draftGeneralConditions && this.defaultGeneralConditions) {
+        this.draftGeneralConditions = plainParagraphsToRichHtml(this.defaultGeneralConditions);
+      }
+      this.showLetterForm = true;
+      this.showClientProfiles = false;
+    }
+    this.notice = `Profil client « ${p.client_name} » chargé (infos, logo et ${this.draftClientImages.length} photo(s)) !`;
+    this.sync();
+  }
+
+  async saveCurrentLetterAsClientProfile() {
+    if (!this.draftClientName.trim()) {
+      this.error = 'Saisissez au moins la raison sociale du client.';
+      this.sync();
+      return;
+    }
+    this.savingClientProfile = true;
+    this.error = '';
+    this.notice = '';
+    this.sync();
+    const payload = {
+      client_name: this.draftClientName.trim(),
+      client_subtitle: this.draftClientSubtitle.trim(),
+      legal_form: this.draftLegalForm,
+      client_ncc: this.draftClientNcc.trim(),
+      client_rccm: this.draftClientRccm.trim(),
+      client_address: this.draftClientAddress.trim(),
+      director_title: this.draftDirectorTitle.trim(),
+      director_name: this.draftDirectorName.trim(),
+      activity_sector: this.draftSector,
+      activity_description: this.draftActivityDesc.trim(),
+      logo_media_id: this.draftClientLogoMediaId,
+      image_media_ids: this.draftClientImages.map((i) => i.id).slice(0, 3),
+    };
+    try {
+      const existing =
+        (this.selectedLetterClientProfileId &&
+          this.clientProfiles.find((c) => c.id === this.selectedLetterClientProfileId)) ||
+        this.clientProfiles.find(
+          (c) => String(c.client_name || '').trim().toLowerCase() === payload.client_name.toLowerCase(),
+        );
+      if (existing) {
+        const updated = await this.vm.api(`accounting/clients/${existing.id}`, 'PATCH', payload);
+        this.selectedLetterClientProfileId = updated.id;
+        this.notice = `Profil client « ${payload.client_name} » mis à jour !`;
+      } else {
+        const created = await this.vm.api('accounting/clients', 'POST', payload);
+        this.selectedLetterClientProfileId = created.id;
+        this.notice = `Profil client « ${payload.client_name} » enregistré pour vos prochaines lettres !`;
+      }
+      await this.loadClientProfiles();
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’enregistrer le profil client.';
+    } finally {
+      this.savingClientProfile = false;
+      this.sync();
+    }
   }
 
   async loadLetterDefaults() {
@@ -937,19 +1280,196 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  async openFneBatch(batchId: string, page = 1) {
-    this.busy = true;
-    this.error = '';
+  fneBatchView: 'invoices' | 'analysis' = 'invoices';
+  fneAnalysis: any = null;
+  fneAnalysisLoading = false;
+  fneBatchLoading = false;
+  fneLoadingBatchId: string | null = null;
+  fneDownloadingPdfId: string | null = null;
+
+  /* --- Filtres de période pour les analyses FNE --- */
+  analysisScope: 'batch' | 'dossier' = 'batch';
+  analysisPeriod: 'all' | 'year' | 'quarter' | 'month' | 'custom' = 'all';
+  analysisYear = String(new Date().getFullYear());
+  analysisQuarter = '1';
+  analysisMonth = String(new Date().getMonth() + 1).padStart(2, '0');
+  analysisDateFrom = '';
+  analysisDateTo = '';
+  readonly frenchMonths = [
+    { value: '01', label: 'Janvier' },
+    { value: '02', label: 'Février' },
+    { value: '03', label: 'Mars' },
+    { value: '04', label: 'Avril' },
+    { value: '05', label: 'Mai' },
+    { value: '06', label: 'Juin' },
+    { value: '07', label: 'Juillet' },
+    { value: '08', label: 'Août' },
+    { value: '09', label: 'Septembre' },
+    { value: '10', label: 'Octobre' },
+    { value: '11', label: 'Novembre' },
+    { value: '12', label: 'Décembre' },
+  ];
+
+  get analysisYearOptions(): string[] {
+    const fromData: string[] = Array.isArray(this.fneAnalysis?.available_years)
+      ? this.fneAnalysis.available_years
+      : [];
+    const cur = String(new Date().getFullYear());
+    const set = new Set<string>([cur, String(Number(cur) - 1), ...fromData]);
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }
+
+  private buildAnalysisQueryString(): string {
+    const qs = new URLSearchParams();
+    qs.set('scope', this.analysisScope);
+    qs.set('period', this.analysisPeriod);
+    if (this.analysisPeriod === 'year' || this.analysisPeriod === 'quarter' || this.analysisPeriod === 'month') {
+      qs.set('year', this.analysisYear);
+    }
+    if (this.analysisPeriod === 'quarter') {
+      qs.set('quarter', this.analysisQuarter);
+    }
+    if (this.analysisPeriod === 'month') {
+      qs.set('month', this.analysisMonth);
+    }
+    if (this.analysisPeriod === 'custom') {
+      if (this.analysisDateFrom) qs.set('dateFrom', this.analysisDateFrom);
+      if (this.analysisDateTo) qs.set('dateTo', this.analysisDateTo);
+    }
+    return qs.toString();
+  }
+
+  setAnalysisScope(scope: 'batch' | 'dossier') {
+    if (this.analysisScope === scope) return;
+    this.analysisScope = scope;
+    if (this.selectedFneBatch?.id) void this.loadFneAnalysis(this.selectedFneBatch.id);
+  }
+
+  setAnalysisPeriod(period: 'all' | 'year' | 'quarter' | 'month' | 'custom') {
+    this.analysisPeriod = period;
+    if (
+      (period === 'year' || period === 'quarter' || period === 'month') &&
+      this.fneAnalysis?.available_years?.length &&
+      !this.fneAnalysis.available_years.includes(this.analysisYear)
+    ) {
+      this.analysisYear = this.fneAnalysis.available_years[0];
+    }
+    if (period !== 'custom' && this.selectedFneBatch?.id) {
+      void this.loadFneAnalysis(this.selectedFneBatch.id);
+    } else {
+      this.sync();
+    }
+  }
+
+  applyAnalysisFilter() {
+    if (this.selectedFneBatch?.id) {
+      void this.loadFneAnalysis(this.selectedFneBatch.id);
+    }
+  }
+
+  switchFneBatchView(tab: 'invoices' | 'analysis') {
+    this.fneBatchView = tab;
+    if (
+      tab === 'analysis' &&
+      this.selectedFneBatch?.id &&
+      (!this.fneAnalysis || this.fneAnalysis.batch_id !== this.selectedFneBatch.id)
+    ) {
+      void this.loadFneAnalysis(this.selectedFneBatch.id);
+    } else {
+      this.sync();
+    }
+  }
+
+  async loadFneAnalysis(batchId: string) {
+    this.fneAnalysisLoading = true;
+    this.sync();
     try {
-      const data = await this.vm.api(`accounting/fne/batches/${batchId}?page=${page}&pageSize=25`);
+      const qs = this.buildAnalysisQueryString();
+      this.fneAnalysis = await this.vm.api(`accounting/fne/batches/${batchId}/analysis?${qs}`);
+      if (
+        this.fneAnalysis?.available_years?.length &&
+        this.analysisPeriod === 'all' &&
+        !this.fneAnalysis.available_years.includes(this.analysisYear)
+      ) {
+        this.analysisYear = this.fneAnalysis.available_years[0];
+      }
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger les analyses FNE.';
+    } finally {
+      this.fneAnalysisLoading = false;
+      this.sync();
+    }
+  }
+
+  async openFneBatch(batchId: string, page = 1, tab: 'invoices' | 'analysis' = 'invoices') {
+    const switchingBatch = this.selectedFneBatch?.id !== batchId;
+    const summaryBatch = this.fneBatches.find((b) => b.id === batchId);
+    if (switchingBatch && summaryBatch) {
+      this.selectedFneBatch = summaryBatch;
+      this.fneInvoices = [];
+      this.fneAnalysis = null;
+      this.analysisPeriod = 'all';
+      this.analysisScope = 'batch';
+    }
+    this.fneBatchView = tab;
+    this.busy = true;
+    this.fneBatchLoading = true;
+    this.fneLoadingBatchId = batchId;
+    if (tab === 'analysis' || switchingBatch) {
+      this.fneAnalysisLoading = true;
+    }
+    this.error = '';
+    this.sync();
+    try {
+      const qs = this.buildAnalysisQueryString();
+      const [data, analysis] = await Promise.all([
+        this.vm.api(`accounting/fne/batches/${batchId}?page=${page}&pageSize=25`),
+        this.vm.api(`accounting/fne/batches/${batchId}/analysis?${qs}`).catch(() => null),
+      ]);
       this.selectedFneBatch = data.batch;
       this.fneInvoices = data.invoices || [];
       this.fneInvoicesTotal = data.total ?? this.fneInvoices.length;
       this.fneInvoicesPage = data.page ?? page;
+      if (analysis) {
+        this.fneAnalysis = analysis;
+        if (analysis.available_years?.length) {
+          this.analysisYear = analysis.available_years[0];
+        }
+      }
     } catch (e: any) {
       this.error = e?.message || 'Impossible d’ouvrir ce lot FNE.';
     } finally {
       this.busy = false;
+      this.fneBatchLoading = false;
+      this.fneAnalysisLoading = false;
+      this.fneLoadingBatchId = null;
+      this.sync();
+    }
+  }
+
+  async downloadFneAnalysisPdf(batch: any) {
+    this.busy = true;
+    this.fneDownloadingPdfId = batch.id;
+    this.error = '';
+    this.sync();
+    try {
+      const useActiveFilter = this.selectedFneBatch?.id === batch.id;
+      const qs = useActiveFilter ? `?${this.buildAnalysisQueryString()}` : '';
+      const blob = await this.vm.api(`accounting/fne/batches/${batch.id}/analysis/pdf${qs}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Rapport_Analyse_FNE_${String(batch.dossier_name || 'dossier').replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.notice = 'Rapport d’Analyse Comptable & Fiscale FNE (.pdf) téléchargé !';
+    } catch (e: any) {
+      this.error = e?.message || 'Téléchargement du rapport PDF impossible.';
+    } finally {
+      this.busy = false;
+      this.fneDownloadingPdfId = null;
       this.sync();
     }
   }
@@ -960,6 +1480,9 @@ export class AccountingComponent implements OnInit {
         [field]: value.trim(),
       });
       this.fneInvoices = this.fneInvoices.map((x) => (x.id === updated.id ? updated : x));
+      if (this.selectedFneBatch?.id) {
+        void this.loadFneAnalysis(this.selectedFneBatch.id);
+      }
       this.sync();
     } catch (e: any) {
       this.error = e?.message || 'Impossible de mettre à jour le compte.';
@@ -1037,6 +1560,7 @@ export class AccountingComponent implements OnInit {
       if (res?.batch) {
         this.selectedFneBatch = res.batch;
         this.fneBatches = this.fneBatches.map((b) => (b.id === res.batch.id ? res.batch : b));
+        void this.loadFneAnalysis(res.batch.id);
       }
       this.notice = 'Facture FNE supprimée.';
       this.sync();
@@ -1193,18 +1717,177 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  async openBankStatement(id: string, opsPage = 1) {
-    this.busy = true;
-    this.error = '';
+  /* --- Analyses & Audit Bancaire --- */
+  bankDetailView: 'ops' | 'analysis' = 'ops';
+  bankAnalysis: any = null;
+  bankAnalysisLoading = false;
+  bankDetailLoading = false;
+  bankLoadingStatementId: string | null = null;
+  bankDownloadingPdfId: string | null = null;
+  bankAnalysisScope: 'statement' | 'dossier' = 'statement';
+  bankAnalysisPeriod: 'all' | 'year' | 'quarter' | 'month' | 'custom' = 'all';
+  bankAnalysisYear = String(new Date().getFullYear());
+  bankAnalysisQuarter = '1';
+  bankAnalysisMonth = String(new Date().getMonth() + 1).padStart(2, '0');
+  bankAnalysisDateFrom = '';
+  bankAnalysisDateTo = '';
+
+  get bankAnalysisYearOptions(): string[] {
+    const fromData: string[] = Array.isArray(this.bankAnalysis?.available_years)
+      ? this.bankAnalysis.available_years
+      : [];
+    const cur = String(new Date().getFullYear());
+    return Array.from(new Set<string>([cur, String(Number(cur) - 1), ...fromData])).sort((a, b) =>
+      b.localeCompare(a),
+    );
+  }
+
+  private buildBankAnalysisQueryString(): string {
+    const qs = new URLSearchParams();
+    qs.set('scope', this.bankAnalysisScope);
+    qs.set('period', this.bankAnalysisPeriod);
+    if (
+      this.bankAnalysisPeriod === 'year' ||
+      this.bankAnalysisPeriod === 'quarter' ||
+      this.bankAnalysisPeriod === 'month'
+    ) {
+      qs.set('year', this.bankAnalysisYear);
+    }
+    if (this.bankAnalysisPeriod === 'quarter') qs.set('quarter', this.bankAnalysisQuarter);
+    if (this.bankAnalysisPeriod === 'month') qs.set('month', this.bankAnalysisMonth);
+    if (this.bankAnalysisPeriod === 'custom') {
+      if (this.bankAnalysisDateFrom) qs.set('dateFrom', this.bankAnalysisDateFrom);
+      if (this.bankAnalysisDateTo) qs.set('dateTo', this.bankAnalysisDateTo);
+    }
+    return qs.toString();
+  }
+
+  setBankAnalysisScope(scope: 'statement' | 'dossier') {
+    if (this.bankAnalysisScope === scope) return;
+    this.bankAnalysisScope = scope;
+    if (this.selectedStatement?.id) void this.loadBankAnalysis(this.selectedStatement.id);
+  }
+
+  setBankAnalysisPeriod(period: 'all' | 'year' | 'quarter' | 'month' | 'custom') {
+    this.bankAnalysisPeriod = period;
+    if (
+      (period === 'year' || period === 'quarter' || period === 'month') &&
+      this.bankAnalysis?.available_years?.length &&
+      !this.bankAnalysis.available_years.includes(this.bankAnalysisYear)
+    ) {
+      this.bankAnalysisYear = this.bankAnalysis.available_years[0];
+    }
+    if (period !== 'custom' && this.selectedStatement?.id) {
+      void this.loadBankAnalysis(this.selectedStatement.id);
+    } else {
+      this.sync();
+    }
+  }
+
+  applyBankAnalysisFilter() {
+    if (this.selectedStatement?.id) void this.loadBankAnalysis(this.selectedStatement.id);
+  }
+
+  switchBankDetailView(tab: 'ops' | 'analysis') {
+    this.bankDetailView = tab;
+    if (
+      tab === 'analysis' &&
+      this.selectedStatement?.id &&
+      (!this.bankAnalysis || this.bankAnalysis.statement_id !== this.selectedStatement.id)
+    ) {
+      void this.loadBankAnalysis(this.selectedStatement.id);
+    } else {
+      this.sync();
+    }
+  }
+
+  async loadBankAnalysis(statementId: string) {
+    this.bankAnalysisLoading = true;
+    this.sync();
     try {
-      this.selectedStatement = await this.vm.api(
-        `accounting/bank/statements/${id}?opsPage=${opsPage}&opsPageSize=${this.bankOpsPageSize}`,
+      const qs = this.buildBankAnalysisQueryString();
+      this.bankAnalysis = await this.vm.api(
+        `accounting/bank/statements/${statementId}/analysis?${qs}`,
       );
+      if (
+        this.bankAnalysis?.available_years?.length &&
+        this.bankAnalysisPeriod === 'all' &&
+        !this.bankAnalysis.available_years.includes(this.bankAnalysisYear)
+      ) {
+        this.bankAnalysisYear = this.bankAnalysis.available_years[0];
+      }
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger les analyses bancaires.';
+    } finally {
+      this.bankAnalysisLoading = false;
+      this.sync();
+    }
+  }
+
+  async openBankStatement(id: string, opsPage = 1, tab: 'ops' | 'analysis' = 'ops') {
+    const switching = this.selectedStatement?.id !== id;
+    const summary = this.bankStatements.find((s) => s.id === id);
+    if (switching && summary) {
+      this.selectedStatement = summary;
+      this.bankAnalysis = null;
+      this.bankAnalysisPeriod = 'all';
+      this.bankAnalysisScope = 'statement';
+    }
+    this.bankDetailView = tab;
+    this.busy = true;
+    this.bankDetailLoading = true;
+    this.bankLoadingStatementId = id;
+    if (tab === 'analysis' || switching) this.bankAnalysisLoading = true;
+    this.error = '';
+    this.sync();
+    try {
+      const qs = this.buildBankAnalysisQueryString();
+      const [stmt, analysis] = await Promise.all([
+        this.vm.api(
+          `accounting/bank/statements/${id}?opsPage=${opsPage}&opsPageSize=${this.bankOpsPageSize}`,
+        ),
+        this.vm.api(`accounting/bank/statements/${id}/analysis?${qs}`).catch(() => null),
+      ]);
+      this.selectedStatement = stmt;
       this.bankOpsPage = opsPage;
+      if (analysis) {
+        this.bankAnalysis = analysis;
+        if (analysis.available_years?.length) this.bankAnalysisYear = analysis.available_years[0];
+      }
     } catch (e: any) {
       this.error = e?.message || 'Impossible d’ouvrir ce relevé.';
     } finally {
       this.busy = false;
+      this.bankDetailLoading = false;
+      this.bankAnalysisLoading = false;
+      this.bankLoadingStatementId = null;
+      this.sync();
+    }
+  }
+
+  async downloadBankAnalysisPdf(stmt: any) {
+    this.busy = true;
+    this.bankDownloadingPdfId = stmt.id;
+    this.error = '';
+    this.sync();
+    try {
+      const useActive = this.selectedStatement?.id === stmt.id;
+      const qs = useActive ? `?${this.buildBankAnalysisQueryString()}` : '';
+      const blob = await this.vm.api(`accounting/bank/statements/${stmt.id}/analysis/pdf${qs}`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Rapport_Audit_Banque_${String(stmt.dossier_name || 'banque').replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.notice = 'Rapport d’Audit & Analyse Bancaire (.pdf) téléchargé !';
+    } catch (e: any) {
+      this.error = e?.message || 'Téléchargement du rapport bancaire impossible.';
+    } finally {
+      this.busy = false;
+      this.bankDownloadingPdfId = null;
       this.sync();
     }
   }
@@ -1235,6 +1918,7 @@ export class AccountingComponent implements OnInit {
         ...this.selectedStatement,
         reconciliation: updated.reconciliation,
       };
+      void this.loadBankAnalysis(this.selectedStatement.id);
       this.notice = `Rapprochement terminé : ${updated.reconciliation?.matched_count || 0} rapprochée(s), ${updated.reconciliation?.bank_only_count || 0} écart(s) banque, ${updated.reconciliation?.ledger_only_count || 0} suspens comptable(s).`;
     } catch (e: any) {
       this.error = e?.message || 'Erreur lors du rapprochement bancaire.';
@@ -1305,7 +1989,7 @@ export class AccountingComponent implements OnInit {
     display_path?: string;
   }> = [];
   selectedTargetFolderId = '';
-  selectedExportFormat: 'both' | 'sage' | 'csv' | 'pdf' | 'docx' = 'both';
+  selectedExportFormat: 'all' | 'both' | 'sage' | 'csv' | 'sage_and_report' | 'report_pdf' | 'pdf' | 'docx' = 'all';
   quickNewFolderName = '';
   savingToFolder = false;
 
@@ -1323,7 +2007,7 @@ export class AccountingComponent implements OnInit {
       label,
       clientHint,
     };
-    this.selectedExportFormat = 'both';
+    this.selectedExportFormat = kind === 'letter' ? 'both' : 'all';
     this.quickNewFolderName = '';
     this.selectedTargetFolderId = '';
     this.sync();
@@ -1351,6 +2035,34 @@ export class AccountingComponent implements OnInit {
     } finally {
       this.sync();
     }
+  }
+
+  onExportFormatChange(fmt: any) {
+    this.selectedExportFormat = fmt;
+    if (
+      (this.saveFolderModal?.kind === 'fne' || this.saveFolderModal?.kind === 'bank') &&
+      this.availableFolders.length
+    ) {
+      const expectedKind =
+        fmt === 'report_pdf'
+          ? 'analyses'
+          : this.saveFolderModal.kind === 'bank'
+            ? 'bank'
+            : 'fne';
+      const hint = this.saveFolderModal.clientHint || '';
+      const best =
+        (hint &&
+          this.availableFolders.find(
+            (f) =>
+              f.folder_kind === expectedKind &&
+              (String(f.client_name || '').toLowerCase().includes(hint) ||
+                hint.includes(String(f.client_name || '').toLowerCase()) ||
+                String(f.parent_name || '').toLowerCase().includes(hint)),
+          )) ||
+        this.availableFolders.find((f) => f.folder_kind === expectedKind);
+      if (best) this.selectedTargetFolderId = best.id;
+    }
+    this.sync();
   }
 
   closeSaveToFolderModal() {
@@ -1397,10 +2109,31 @@ export class AccountingComponent implements OnInit {
           : this.saveFolderModal.kind === 'bank'
             ? `accounting/bank/statements/${this.saveFolderModal.id}/save-to-folder`
             : `accounting/mission-letters/${this.saveFolderModal.id}/save-to-folder`;
-      const res = await this.vm.api(endpoint, 'POST', {
+      const payload: any = {
         folder_id: this.selectedTargetFolderId,
         format: this.selectedExportFormat,
-      });
+      };
+      if (this.saveFolderModal.kind === 'fne' && this.selectedFneBatch?.id === this.saveFolderModal.id) {
+        payload.scope = this.analysisScope;
+        payload.period = this.analysisPeriod;
+        payload.year = this.analysisYear;
+        payload.quarter = this.analysisQuarter;
+        payload.month = this.analysisMonth;
+        payload.dateFrom = this.analysisDateFrom;
+        payload.dateTo = this.analysisDateTo;
+      } else if (
+        this.saveFolderModal.kind === 'bank' &&
+        this.selectedStatement?.id === this.saveFolderModal.id
+      ) {
+        payload.scope = this.bankAnalysisScope;
+        payload.period = this.bankAnalysisPeriod;
+        payload.year = this.bankAnalysisYear;
+        payload.quarter = this.bankAnalysisQuarter;
+        payload.month = this.bankAnalysisMonth;
+        payload.dateFrom = this.bankAnalysisDateFrom;
+        payload.dateTo = this.bankAnalysisDateTo;
+      }
+      const res = await this.vm.api(endpoint, 'POST', payload);
       const count = res?.files?.length || 1;
       this.notice = `✅ ${count} fichier(s) enregistré(s) dans le dossier « ${res?.folder_name || 'Dossier'} » (onglet 🗂️ Dossiers).`;
       this.saveFolderModal = null;

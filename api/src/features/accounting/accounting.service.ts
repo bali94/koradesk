@@ -10,9 +10,13 @@ import { TenantRequest } from '../../core/request.types';
 import { id, manager, staff, text } from '../../core/security';
 import { DocumentService } from '../document/document.service';
 import {
+  buildBankAnalysisPdf,
+  buildFneAnalysisPdf,
   buildMissionLetterDocx,
   buildMissionLetterPdf,
   buildSageFormatFile,
+  computeBankStatementAnalysis,
+  computeFneBatchAnalysis,
   DEFAULT_GENERAL_CONDITIONS_TEXT,
   LogoAsset,
   MissionLetterMedia,
@@ -295,6 +299,197 @@ export class AccountingService {
       mime_type: inserted.mime_type,
       size_bytes: inserted.size_bytes,
     };
+  }
+
+  /* =====================================================================
+   * 1 bis. PROFILS CLIENTS (LOGO, PHOTOS, COORDONNÉES RÉUTILISABLES)
+   * ===================================================================== */
+  private formatClientProfile(row: any) {
+    const rawIds: string[] = Array.isArray(row.image_media_ids) ? row.image_media_ids : [];
+    const images = rawIds
+      .filter((x) => typeof x === 'string' && x.length > 10)
+      .slice(0, 3)
+      .map((mid) => ({ id: mid, url: `/api/website/media/${mid}` }));
+    return {
+      ...row,
+      logo_url: row.logo_media_id ? `/api/website/media/${row.logo_media_id}` : '',
+      images,
+    };
+  }
+
+  private sanitizeClientProfileBody(body: any) {
+    const clientName = text(body?.client_name, 160);
+    const clientSubtitle = optText(body?.client_subtitle, 220);
+    const legalForm = optText(body?.legal_form, 60) || 'SARL';
+    const clientNcc = normalizeNcc(body?.client_ncc);
+    const clientRccm = optText(body?.client_rccm, 100);
+    const clientAddress = optText(body?.client_address, 260);
+    const clientPhone = optText(body?.client_phone, 60);
+    const clientEmail = optText(body?.client_email, 160);
+    const directorTitle = optText(body?.director_title, 100) || 'Monsieur le Gérant';
+    const directorName = optText(body?.director_name, 140);
+    const activitySector = optText(body?.activity_sector, 140);
+    const activityDescription = optText(body?.activity_description, 4000);
+    let logoMediaId: string | null = null;
+    if (body?.logo_media_id) {
+      logoMediaId = id(String(body.logo_media_id));
+    }
+    const imageMediaIds: string[] = [];
+    if (Array.isArray(body?.image_media_ids)) {
+      for (const rawId of body.image_media_ids.slice(0, 3)) {
+        if (rawId) {
+          try {
+            imageMediaIds.push(id(String(rawId)));
+          } catch {
+            // ignore invalid uuid
+          }
+        }
+      }
+    }
+    return {
+      clientName,
+      clientSubtitle,
+      legalForm,
+      clientNcc,
+      clientRccm,
+      clientAddress,
+      clientPhone,
+      clientEmail,
+      directorTitle,
+      directorName,
+      activitySector,
+      activityDescription,
+      logoMediaId,
+      imageMediaIds,
+    };
+  }
+
+  async listClientProfiles(req: TenantRequest, query?: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const q = String(query?.q ?? '').trim().slice(0, 120);
+    const params: any[] = [orgId];
+    let where = 'organisation_id = $1';
+    if (q) {
+      params.push(`%${q}%`);
+      where += ` AND (client_name ILIKE $2 OR client_ncc ILIKE $2 OR director_name ILIKE $2 OR activity_sector ILIKE $2)`;
+    }
+    const res = await this.db.query(
+      `SELECT * FROM accounting_client_profiles
+       WHERE ${where}
+       ORDER BY updated_at DESC, client_name ASC
+       LIMIT 200`,
+      params,
+    );
+    return { items: res.rows.map((r: any) => this.formatClientProfile(r)) };
+  }
+
+  async createClientProfile(req: TenantRequest, body: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const p = this.sanitizeClientProfileBody(body);
+    const inserted = (
+      await this.db.query(
+        `INSERT INTO accounting_client_profiles (
+           organisation_id, client_name, client_subtitle, legal_form, client_ncc, client_rccm,
+           client_address, client_phone, client_email, director_title, director_name,
+           activity_sector, activity_description, logo_media_id, image_media_ids, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16)
+         RETURNING *`,
+        [
+          orgId,
+          p.clientName,
+          p.clientSubtitle,
+          p.legalForm,
+          p.clientNcc,
+          p.clientRccm,
+          p.clientAddress,
+          p.clientPhone,
+          p.clientEmail,
+          p.directorTitle,
+          p.directorName,
+          p.activitySector,
+          p.activityDescription,
+          p.logoMediaId,
+          JSON.stringify(p.imageMediaIds),
+          req.context.userId,
+        ],
+      )
+    ).rows[0];
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'client_profile.create',
+      entityType: 'client_profile',
+      entityId: inserted.id,
+      summary: `Création du profil client « ${p.clientName} »`,
+    });
+    return this.formatClientProfile(inserted);
+  }
+
+  async updateClientProfile(req: TenantRequest, profileId: string, body: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const validId = id(profileId);
+    const p = this.sanitizeClientProfileBody(body);
+    const res = await this.db.query(
+      `UPDATE accounting_client_profiles
+       SET client_name=$1, client_subtitle=$2, legal_form=$3, client_ncc=$4, client_rccm=$5,
+           client_address=$6, client_phone=$7, client_email=$8, director_title=$9,
+           director_name=$10, activity_sector=$11, activity_description=$12,
+           logo_media_id=$13, image_media_ids=$14::jsonb, updated_at=now()
+       WHERE id=$15 AND organisation_id=$16
+       RETURNING *`,
+      [
+        p.clientName,
+        p.clientSubtitle,
+        p.legalForm,
+        p.clientNcc,
+        p.clientRccm,
+        p.clientAddress,
+        p.clientPhone,
+        p.clientEmail,
+        p.directorTitle,
+        p.directorName,
+        p.activitySector,
+        p.activityDescription,
+        p.logoMediaId,
+        JSON.stringify(p.imageMediaIds),
+        validId,
+        orgId,
+      ],
+    );
+    if (!res.rowCount) throw new NotFoundException('Profil client introuvable');
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'client_profile.update',
+      entityType: 'client_profile',
+      entityId: validId,
+      summary: `Mise à jour du profil client « ${p.clientName} »`,
+    });
+    return this.formatClientProfile(res.rows[0]);
+  }
+
+  async deleteClientProfile(req: TenantRequest, profileId: string) {
+    manager(req.context);
+    const res = await this.db.query(
+      'DELETE FROM accounting_client_profiles WHERE id=$1 AND organisation_id=$2 RETURNING id, client_name',
+      [id(profileId), req.context.organisationId],
+    );
+    if (!res.rowCount) throw new NotFoundException('Profil client introuvable');
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'client_profile.delete',
+      entityType: 'client_profile',
+      entityId: res.rows[0].id,
+      summary: `Suppression du profil client « ${res.rows[0].client_name} »`,
+    });
+    return { ok: true };
   }
 
   async listMissionLetters(req: TenantRequest, query?: any) {
@@ -1296,12 +1491,138 @@ export class AccountingService {
     res.send(art.buffer);
   }
 
+  async getFneBatchAnalysis(req: TenantRequest, batchId: string, query?: any) {
+    staff(req.context);
+    const bid = id(batchId);
+    const orgId = req.context.organisationId;
+    const batchRes = await this.db.query(
+      'SELECT * FROM accounting_fne_batches WHERE id=$1 AND organisation_id=$2',
+      [bid, orgId],
+    );
+    if (!batchRes.rowCount) throw new NotFoundException('Lot FNE introuvable');
+    const batch = batchRes.rows[0];
+
+    const scope = String(query?.scope || 'batch') === 'dossier' ? 'dossier' : 'batch';
+    let invRes: any;
+    if (scope === 'dossier') {
+      const ncc = String(batch.dossier_ncc || '').trim();
+      if (ncc) {
+        invRes = await this.db.query(
+          `SELECT i.id, i.filename, i.invoice_number, i.invoice_date, i.direction,
+                  i.supplier_name, i.supplier_ncc, i.client_name, i.client_ncc, i.payment_mode,
+                  i.total_ht, i.total_tva, i.other_taxes, i.total_ttc, i.tva_category, i.tva_rate,
+                  i.journal_code, i.account_code, i.third_party_account,
+                  i.is_asset_alert, i.arithmetic_ok, i.is_duplicate, i.notes
+           FROM accounting_fne_invoices i
+           JOIN accounting_fne_batches b ON b.id = i.batch_id
+           WHERE i.organisation_id=$1 AND b.organisation_id=$1 AND UPPER(b.dossier_ncc)=UPPER($2)
+           ORDER BY i.invoice_date ASC, i.id ASC`,
+          [orgId, ncc],
+        );
+      } else {
+        invRes = await this.db.query(
+          `SELECT i.id, i.filename, i.invoice_number, i.invoice_date, i.direction,
+                  i.supplier_name, i.supplier_ncc, i.client_name, i.client_ncc, i.payment_mode,
+                  i.total_ht, i.total_tva, i.other_taxes, i.total_ttc, i.tva_category, i.tva_rate,
+                  i.journal_code, i.account_code, i.third_party_account,
+                  i.is_asset_alert, i.arithmetic_ok, i.is_duplicate, i.notes
+           FROM accounting_fne_invoices i
+           JOIN accounting_fne_batches b ON b.id = i.batch_id
+           WHERE i.organisation_id=$1 AND b.organisation_id=$1 AND LOWER(TRIM(b.dossier_name))=LOWER(TRIM($2))
+           ORDER BY i.invoice_date ASC, i.id ASC`,
+          [orgId, batch.dossier_name || ''],
+        );
+      }
+    } else {
+      invRes = await this.db.query(
+        `SELECT id, filename, invoice_number, invoice_date, direction,
+                supplier_name, supplier_ncc, client_name, client_ncc, payment_mode,
+                total_ht, total_tva, other_taxes, total_ttc, tva_category, tva_rate,
+                journal_code, account_code, third_party_account,
+                is_asset_alert, arithmetic_ok, is_duplicate, notes
+         FROM accounting_fne_invoices
+         WHERE organisation_id=$1 AND batch_id=$2
+         ORDER BY invoice_date ASC, id ASC`,
+        [orgId, bid],
+      );
+    }
+
+    // Also load bank statements for the same client dossier to compute FNE <-> Bank cross-check
+    const bankStmtsRes = await this.db.query(
+      `SELECT operations
+       FROM accounting_bank_statements
+       WHERE organisation_id=$1
+         AND (LOWER(TRIM(dossier_name)) = LOWER(TRIM($2))
+              OR LOWER(dossier_name) LIKE LOWER($3))
+       ORDER BY created_at DESC
+       LIMIT 12`,
+      [orgId, batch.dossier_name || '', `%${String(batch.dossier_name || '').trim().slice(0, 40)}%`],
+    );
+    const bankOps: Array<{ date?: string; debit?: number; credit?: number; description?: string }> = [];
+    for (const row of bankStmtsRes.rows) {
+      if (Array.isArray(row.operations)) bankOps.push(...row.operations);
+    }
+
+    return computeFneBatchAnalysis(
+      batch,
+      invRes.rows,
+      {
+        period: query?.period,
+        year: query?.year,
+        quarter: query?.quarter,
+        month: query?.month,
+        dateFrom: query?.dateFrom,
+        dateTo: query?.dateTo,
+        scope,
+      },
+      { statementsCount: bankStmtsRes.rows.length, operations: bankOps },
+    );
+  }
+
+  private async resolveCabinetDisplayName(orgId: string): Promise<string> {
+    const res = await this.db.query(
+      `SELECT COALESCE(NULLIF(cs.cabinet_name, ''), o.name) AS cabinet_name
+       FROM organisations o
+       LEFT JOIN accounting_cabinet_settings cs ON cs.organisation_id = o.id
+       WHERE o.id = $1`,
+      [orgId],
+    );
+    return res.rows[0]?.cabinet_name || 'Cabinet Comptable';
+  }
+
+  async downloadFneBatchAnalysisPdf(req: TenantRequest, batchId: string, query: any, res: any) {
+    const analysis = await this.getFneBatchAnalysis(req, batchId, query);
+    const cabinetName = await this.resolveCabinetDisplayName(req.context.organisationId);
+    const buffer = await buildFneAnalysisPdf(analysis, cabinetName);
+    const safeName = String(analysis.dossier_name || 'fne').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const safePeriod = String(analysis.period_label || 'complet')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 32);
+    const filename = `Rapport_Analyse_FNE_${safeName}_${safePeriod}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    );
+    res.send(buffer);
+  }
+
   async saveFneBatchToFolder(req: TenantRequest, batchId: string, body: any) {
     staff(req.context);
     const folderId = id(body?.folder_id);
-    const fmt = String(body?.format || 'both');
+    const fmt = String(body?.format || 'all');
     const modes: Array<'sage' | 'csv'> =
-      fmt === 'sage' ? ['sage'] : fmt === 'csv' ? ['csv'] : ['sage', 'csv'];
+      fmt === 'sage' || fmt === 'sage_and_report'
+        ? ['sage']
+        : fmt === 'csv'
+          ? ['csv']
+          : fmt === 'report_pdf'
+            ? []
+            : ['sage', 'csv'];
+    const includeReportPdf = fmt === 'all' || fmt === 'sage_and_report' || fmt === 'report_pdf';
 
     const saved: any[] = [];
     let folderName = '';
@@ -1313,6 +1634,21 @@ export class AccountingService {
         data: art.buffer,
         source: mode === 'sage' ? 'fne_sage' : 'fne_csv',
         notes: `Export FNE (${art.count} facture(s)) — ${art.dossierName}`,
+      });
+      folderName = res.folder_name;
+      saved.push({ ...res.file, _root: res.root_folder_id });
+    }
+    if (includeReportPdf) {
+      const analysis = await this.getFneBatchAnalysis(req, batchId, body);
+      const cabinetName = await this.resolveCabinetDisplayName(req.context.organisationId);
+      const pdfBuf = await buildFneAnalysisPdf(analysis, cabinetName);
+      const safeName = String(analysis.dossier_name || 'fne').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const res = await this.documents.saveGeneratedFileToFolder(req, folderId, {
+        filename: `Rapport_Analyse_FNE_${safeName}.pdf`,
+        mimeType: 'application/pdf',
+        data: pdfBuf,
+        source: 'fne_report',
+        notes: `Rapport d’Analyse Comptable & Fiscale FNE (${analysis.period_label} · ${analysis.kpis.valid_count} factures) — ${analysis.dossier_name}`,
       });
       folderName = res.folder_name;
       saved.push({ ...res.file, _root: res.root_folder_id });
@@ -1631,12 +1967,78 @@ export class AccountingService {
     res.send(art.buffer);
   }
 
+  async getBankStatementAnalysis(req: TenantRequest, statementId: string, query?: any) {
+    staff(req.context);
+    const sid = id(statementId);
+    const orgId = req.context.organisationId;
+    const stmtRes = await this.db.query(
+      'SELECT * FROM accounting_bank_statements WHERE id=$1 AND organisation_id=$2',
+      [sid, orgId],
+    );
+    if (!stmtRes.rowCount) throw new NotFoundException('Relevé bancaire introuvable');
+    const stmt = stmtRes.rows[0];
+
+    const scope = String(query?.scope || 'statement') === 'dossier' ? 'dossier' : 'statement';
+    let allStatements = [stmt];
+    if (scope === 'dossier' && stmt.dossier_name) {
+      const allRes = await this.db.query(
+        `SELECT * FROM accounting_bank_statements
+         WHERE organisation_id=$1 AND LOWER(TRIM(dossier_name))=LOWER(TRIM($2))
+         ORDER BY created_at ASC`,
+        [orgId, stmt.dossier_name],
+      );
+      if (allRes.rows.length) allStatements = allRes.rows;
+    }
+
+    return computeBankStatementAnalysis(stmt, allStatements, {
+      period: query?.period,
+      year: query?.year,
+      quarter: query?.quarter,
+      month: query?.month,
+      dateFrom: query?.dateFrom,
+      dateTo: query?.dateTo,
+      scope,
+    });
+  }
+
+  async downloadBankStatementAnalysisPdf(
+    req: TenantRequest,
+    statementId: string,
+    query: any,
+    res: any,
+  ) {
+    const analysis = await this.getBankStatementAnalysis(req, statementId, query);
+    const cabinetName = await this.resolveCabinetDisplayName(req.context.organisationId);
+    const buffer = await buildBankAnalysisPdf(analysis, cabinetName);
+    const safeName = String(analysis.dossier_name || 'banque').replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const safePeriod = String(analysis.period_label || 'complet')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .slice(0, 32);
+    const filename = `Rapport_Audit_Banque_${safeName}_${safePeriod}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    );
+    res.send(buffer);
+  }
+
   async saveBankStatementToFolder(req: TenantRequest, statementId: string, body: any) {
     staff(req.context);
     const folderId = id(body?.folder_id);
-    const fmt = String(body?.format || 'both');
+    const fmt = String(body?.format || 'all');
     const modes: Array<'sage' | 'csv'> =
-      fmt === 'sage' ? ['sage'] : fmt === 'csv' ? ['csv'] : ['sage', 'csv'];
+      fmt === 'sage' || fmt === 'sage_and_report'
+        ? ['sage']
+        : fmt === 'csv'
+          ? ['csv']
+          : fmt === 'report_pdf'
+            ? []
+            : ['sage', 'csv'];
+    const includeReportPdf = fmt === 'all' || fmt === 'sage_and_report' || fmt === 'report_pdf';
 
     const saved: any[] = [];
     let folderName = '';
@@ -1648,6 +2050,21 @@ export class AccountingService {
         data: art.buffer,
         source: mode === 'sage' ? 'bank_sage' : 'bank_csv',
         notes: `Export Relevé Bancaire (${art.count} opération(s)) — ${art.dossierName}`,
+      });
+      folderName = res.folder_name;
+      saved.push({ ...res.file, _root: res.root_folder_id });
+    }
+    if (includeReportPdf) {
+      const analysis = await this.getBankStatementAnalysis(req, statementId, body);
+      const cabinetName = await this.resolveCabinetDisplayName(req.context.organisationId);
+      const pdfBuf = await buildBankAnalysisPdf(analysis, cabinetName);
+      const safeName = String(analysis.dossier_name || 'banque').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const res = await this.documents.saveGeneratedFileToFolder(req, folderId, {
+        filename: `Rapport_Audit_Banque_${safeName}.pdf`,
+        mimeType: 'application/pdf',
+        data: pdfBuf,
+        source: 'bank_report',
+        notes: `Rapport d’Audit Bancaire (${analysis.period_label} · ${analysis.kpis.operations_count} ops) — ${analysis.dossier_name}`,
       });
       folderName = res.folder_name;
       saved.push({ ...res.file, _root: res.root_folder_id });

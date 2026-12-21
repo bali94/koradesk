@@ -140,6 +140,291 @@
       }
     </div>
 
+    <!-- PROFILS CLIENTS (LOGO, PHOTOS, COORDONNÉES ENREGISTRÉS UNE FOIS POUR TOUTES) -->
+    <div class="card website-form-card" style="margin-bottom: 10px; padding: 10px 14px;">
+      <div class="panel-heading" style="margin-bottom: 0; align-items: center;">
+        <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <div style="width: 40px; height: 40px; border-radius: 8px; background: #e0f2fe; display: flex; align-items: center; justify-content: center; font-size: 19px;">
+            👥
+          </div>
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <strong>Profils Clients</strong>
+              <span class="tag">{{ clientProfiles.length }} client(s) enregistré(s)</span>
+            </div>
+            <div class="muted" style="font-size: 12px; margin-top: 2px;">
+              Enregistrez le logo, les photos (1–3), le NCC, le dirigeant et l’activité de chaque client pour pré-remplir vos lettres de mission en 1 clic.
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+          <button type="button" class="btn small outline" (click)="openNewClientProfileForm()">
+            + Nouveau profil client
+          </button>
+          <button type="button" class="btn small outline" (click)="showClientProfiles = !showClientProfiles">
+            {{ showClientProfiles ? 'Fermer' : '👥 Gérer les clients' }}
+          </button>
+        </div>
+      </div>
+
+      @if (showClientProfiles) {
+        <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border);">
+          @if (showClientProfileForm) {
+            <form class="new-post-form" (submit)="saveClientProfile($event)" style="margin-bottom: 14px;">
+              <div class="panel-heading" style="margin-bottom: 10px;">
+                <h4 style="margin: 0;">
+                  {{ editingClientProfileId ? '✏️ Modifier le profil client' : '🏢 Nouveau profil client' }}
+                </h4>
+                <button type="button" class="btn small outline" (click)="showClientProfileForm = false">
+                  Annuler
+                </button>
+              </div>
+
+              <div class="form-grid">
+                <label>
+                  <span>Raison sociale / Nom du client *</span>
+                  <input required [value]="cpName" (input)="cpName = $any($event.target).value" placeholder="Ex: DISMA-CI" />
+                </label>
+                <label>
+                  <span>Forme juridique</span>
+                  <select [value]="cpLegalForm" (change)="cpLegalForm = $any($event.target).value">
+                    <option value="SARL">SARL</option>
+                    <option value="S.A">S.A</option>
+                    <option value="SAS">SAS</option>
+                    <option value="SUARL">SUARL</option>
+                    <option value="EI">Entreprise Individuelle</option>
+                    <option value="Association">Association / ONG</option>
+                  </select>
+                </label>
+                <label class="full-width">
+                  <span>Sous-titre / Accroche (affiché en page de garde)</span>
+                  <input [value]="cpSubtitle" (input)="cpSubtitle = $any($event.target).value" placeholder="Ex: Leader de la distribution alimentaire en Côte d’Ivoire" />
+                </label>
+
+                <div class="full-width letter-media-style-grid">
+                  <div class="letter-media-box">
+                    <div class="letter-media-box-title">
+                      <span>🏷️ Logo du client (PNG / JPG)</span>
+                      @if (cpLogoUrl) {
+                        <button type="button" class="admin-btn-action danger" (click)="cpLogoMediaId = null; cpLogoUrl = ''">Retirer</button>
+                      }
+                    </div>
+                    <div class="letter-media-row">
+                      @if (cpLogoUrl) {
+                        <img [src]="cpLogoUrl" alt="Logo client" class="client-logo-thumb" />
+                      }
+                      <label class="btn small outline" style="margin: 0; cursor: pointer;">
+                        @if (uploadingProfileLogo) {
+                          <span class="kora-spinner kora-spinner-xs"></span> Envoi…
+                        } @else {
+                          {{ cpLogoUrl ? 'Changer le logo' : '+ Importer le logo client' }}
+                        }
+                        <input type="file" accept="image/png,image/jpeg" style="display: none;" (change)="onProfileLogoSelected($event)" />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="letter-media-box">
+                    <div class="letter-media-box-title">
+                      <span>🖼️ Photos de l’entreprise (1 à 3 images)</span>
+                      <span class="muted" style="font-size: 11.5px;">{{ cpImages.length }}/3</span>
+                    </div>
+                    <div class="letter-media-row">
+                      @for (img of cpImages; track img.id; let idx = $index) {
+                        <div class="client-photo-item">
+                          <img [src]="img.url" alt="Photo client" />
+                          <button type="button" class="photo-remove-btn" title="Retirer" (click)="removeProfileImage(idx)">×</button>
+                        </div>
+                      }
+                      @if (cpImages.length < 3) {
+                        <label class="btn small outline" style="margin: 0; cursor: pointer;">
+                          @if (uploadingProfileImage) {
+                            <span class="kora-spinner kora-spinner-xs"></span> Envoi…
+                          } @else {
+                            + Ajouter photo(s)
+                          }
+                          <input type="file" accept="image/png,image/jpeg" multiple style="display: none;" (change)="onProfileImagesSelected($event)" />
+                        </label>
+                      }
+                    </div>
+                  </div>
+                </div>
+
+                <label>
+                  <span>NCC</span>
+                  <input [value]="cpNcc" (input)="cpNcc = $any($event.target).value" placeholder="Ex: 0601425B" />
+                </label>
+                <label>
+                  <span>RCCM</span>
+                  <input [value]="cpRccm" (input)="cpRccm = $any($event.target).value" placeholder="Ex: CI-ABJ-2024-B-1234" />
+                </label>
+                <label>
+                  <span>Civilité / Titre du dirigeant</span>
+                  <input [value]="cpDirectorTitle" (input)="cpDirectorTitle = $any($event.target).value" placeholder="Ex: Monsieur le Gérant / PDG" />
+                </label>
+                <label>
+                  <span>Nom du dirigeant</span>
+                  <input [value]="cpDirectorName" (input)="cpDirectorName = $any($event.target).value" placeholder="Ex: M. Kouassi Jean" />
+                </label>
+                <label>
+                  <span>Téléphone</span>
+                  <input [value]="cpPhone" (input)="cpPhone = $any($event.target).value" placeholder="Ex: +225 07 00 00 00 00" />
+                </label>
+                <label>
+                  <span>Email</span>
+                  <input type="email" [value]="cpEmail" (input)="cpEmail = $any($event.target).value" placeholder="Ex: direction@client.ci" />
+                </label>
+                <label class="full-width">
+                  <span>Adresse / Siège social</span>
+                  <input [value]="cpAddress" (input)="cpAddress = $any($event.target).value" placeholder="Ex: Abidjan, Plateau — Immeuble…" />
+                </label>
+                <label>
+                  <span>Secteur d’activité</span>
+                  <select [value]="cpSector" (change)="cpSector = $any($event.target).value">
+                    <option value="Commerce & Distribution">Commerce &amp; Distribution</option>
+                    <option value="Immobilier & Aménagement Foncier">Immobilier &amp; Aménagement Foncier</option>
+                    <option value="BTP & Génie Civil">BTP &amp; Génie Civil</option>
+                    <option value="Services & Conseil">Services &amp; Conseil</option>
+                    <option value="Industrie & Agroalimentaire">Industrie &amp; Agroalimentaire</option>
+                    <option value="Transport & Logistique">Transport &amp; Logistique</option>
+                  </select>
+                </label>
+                <label class="full-width">
+                  <span>Présentation de l’entreprise (section I de la lettre)</span>
+                  <textarea rows="3" [value]="cpActivityDesc" (input)="cpActivityDesc = $any($event.target).value" placeholder="Décrivez brièvement l’activité et le positionnement du client…"></textarea>
+                </label>
+              </div>
+
+              <div class="form-actions" style="margin-top: 12px;">
+                <button type="submit" class="btn dark small" [disabled]="savingClientProfile || uploadingProfileLogo || uploadingProfileImage">
+                  {{ savingClientProfile ? 'Enregistrement…' : (editingClientProfileId ? '💾 Mettre à jour le profil client' : '💾 Enregistrer le profil client') }}
+                </button>
+                <button type="button" class="btn small outline" (click)="showClientProfileForm = false">Annuler</button>
+              </div>
+            </form>
+          }
+
+          <div class="letters-toolbar" style="margin-top: 0;">
+            <div class="letters-search-wrap">
+              <input
+                type="search"
+                class="letters-search-input"
+                [value]="clientProfileSearch"
+                (input)="clientProfileSearch = $any($event.target).value"
+                placeholder="🔍 Rechercher un profil client (nom, NCC, dirigeant)…"
+              />
+            </div>
+            @if (!showClientProfileForm) {
+              <button type="button" class="btn small dark" (click)="openNewClientProfileForm()">
+                + Ajouter un client
+              </button>
+            }
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Client &amp; Logo</th>
+                  <th>Dirigeant &amp; Coordonnées</th>
+                  <th>NCC / Secteur</th>
+                  <th>Médias</th>
+                  <th style="text-align: right;">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (c of filteredClientProfiles; track c.id) {
+                  <tr>
+                    <td>
+                      <div style="display: flex; align-items: center; gap: 10px;">
+                        @if (c.logo_url) {
+                          <img [src]="c.logo_url" [alt]="c.client_name" style="width: 34px; height: 34px; object-fit: contain; border: 1px solid #e2e8f0; border-radius: 6px; padding: 2px; background: #fff;" />
+                        } @else {
+                          <span style="width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; background: #f1f5f9; border-radius: 6px;">🏢</span>
+                        }
+                        <div>
+                          <strong>{{ c.client_name }}</strong> <span class="tag">{{ c.legal_form }}</span>
+                          @if (c.client_subtitle) {
+                            <div class="muted" style="font-size: 11.5px;">{{ c.client_subtitle }}</div>
+                          }
+                        </div>
+                      </div>
+                    </td>
+                    <td style="font-size: 12.5px;">
+                      <strong>{{ c.director_name || '—' }}</strong>
+                      @if (c.client_phone || c.client_email) {
+                        <div class="muted" style="font-size: 11.5px;">
+                          {{ c.client_phone }}{{ c.client_phone && c.client_email ? ' · ' : '' }}{{ c.client_email }}
+                        </div>
+                      }
+                    </td>
+                    <td style="font-size: 12.5px;">
+                      <div><code>{{ c.client_ncc || '—' }}</code></div>
+                      <div class="muted" style="font-size: 11.5px;">{{ c.activity_sector || '—' }}</div>
+                    </td>
+                    <td style="font-size: 12px; white-space: nowrap;">
+                      {{ c.logo_url ? '🏷️ Logo ✓' : 'Sans logo' }} · 🖼️ {{ c.images?.length || 0 }}/3
+                    </td>
+                    <td style="text-align: right; white-space: nowrap;">
+                      <button
+                        type="button"
+                        class="kora-menu-trigger"
+                        [class.open]="openActionMenuKey === 'client:' + c.id"
+                        (click)="toggleActionMenu('client:' + c.id, $event, 150)"
+                      >
+                        Actions <span class="kora-menu-caret">▾</span>
+                      </button>
+                      @if (openActionMenuKey === 'client:' + c.id) {
+                        <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                        <div
+                          class="kora-action-dropdown"
+                          [style.top.px]="actionMenuPos.top"
+                          [style.bottom.px]="actionMenuPos.bottom"
+                          [style.right.px]="actionMenuPos.right"
+                          (click)="$event.stopPropagation()"
+                        >
+                          <button
+                            type="button"
+                            class="kora-dropdown-item primary"
+                            (click)="closeActionMenu(); applyClientProfileToLetter(c.id, true)"
+                          >
+                            <span>📄</span> Créer une lettre de mission
+                          </button>
+                          <button
+                            type="button"
+                            class="kora-dropdown-item"
+                            (click)="closeActionMenu(); startEditClientProfile(c)"
+                          >
+                            <span>✏️</span> Modifier le profil
+                          </button>
+                          @if (vm.canManage) {
+                            <div class="kora-dropdown-divider"></div>
+                            <button
+                              type="button"
+                              class="kora-dropdown-item danger"
+                              (click)="closeActionMenu(); deleteClientProfile(c)"
+                            >
+                              <span>🗑️</span> Supprimer le profil
+                            </button>
+                          }
+                        </div>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="5" class="muted" style="text-align: center; padding: 18px;">
+                      Aucun profil client enregistré. Cliquez sur <strong>« + Nouveau profil client »</strong> pour sauvegarder vos clients (logo, photos, NCC, dirigeant).
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      }
+    </div>
+
     <div class="card website-form-card">
       <div class="panel-heading" style="margin-bottom: 10px; align-items: center;">
         <h3 style="margin: 0;">Lettres de Mission</h3>
@@ -156,7 +441,34 @@
             </div>
           }
 
-          <h4>1. Identité du Client &amp; Paramètres de la Lettre</h4>
+          <div class="panel-heading" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <h4 style="margin: 0;">1. Identité du Client &amp; Paramètres de la Lettre</h4>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              @if (clientProfiles.length) {
+                <select
+                  style="width: auto; min-width: 220px; padding: 6px 10px; font-size: 12.5px;"
+                  [value]="selectedLetterClientProfileId"
+                  (change)="applyClientProfileToLetter($any($event.target).value, false)"
+                >
+                  <option value="">👥 Charger un profil client enregistré…</option>
+                  @for (cp of clientProfiles; track cp.id) {
+                    <option [value]="cp.id">
+                      🏢 {{ cp.client_name }} ({{ cp.legal_form }}{{ cp.client_ncc ? ' · ' + cp.client_ncc : '' }})
+                    </option>
+                  }
+                </select>
+              }
+              <button
+                type="button"
+                class="btn small outline"
+                [disabled]="savingClientProfile || !draftClientName.trim()"
+                (click)="saveCurrentLetterAsClientProfile()"
+                title="Enregistrer ou mettre à jour le profil de ce client (logo, photos, coordonnées) pour les prochaines lettres"
+              >
+                {{ savingClientProfile ? 'Enregistrement…' : '💾 Sauvegarder ce profil client' }}
+              </button>
+            </div>
+          </div>
           <div class="form-grid">
             <label>
               <span>Raison sociale du client *</span>
@@ -502,95 +814,95 @@
                 <td>{{ l.activity_sector || '—' }}</td>
                 <td style="white-space: nowrap;"><strong>{{ formatFcfa(l.total_annual) }}</strong></td>
                 <td style="white-space: nowrap;">
-                  <div style="display: inline-flex; align-items: center; gap: 6px;">
-                    @if (l.status === 'sent') {
-                      <span class="letter-status-badge sent">✉️ Envoyée</span>
-                    } @else if (l.status === 'signed') {
-                      <span class="letter-status-badge signed">✅ Signée</span>
-                    } @else {
-                      <span class="letter-status-badge draft">📝 Brouillon</span>
-                    }
-                    <select
-                      class="admin-table-select"
-                      style="padding: 3px 6px; font-size: 12px;"
-                      [value]="l.status"
-                      [disabled]="busy"
-                      title="Changer le statut"
-                      (change)="changeLetterStatus(l, $any($event.target).value)"
-                    >
-                      <option value="draft">Brouillon</option>
-                      <option value="sent">Envoyée</option>
-                      <option value="signed">Signée</option>
-                    </select>
-                  </div>
+                  <select
+                    class="letter-status-select"
+                    [class.sent]="l.status === 'sent'"
+                    [class.signed]="l.status === 'signed'"
+                    [class.draft]="l.status !== 'sent' && l.status !== 'signed'"
+                    [value]="l.status"
+                    [disabled]="busy"
+                    title="Changer le statut de la lettre"
+                    (change)="changeLetterStatus(l, $any($event.target).value)"
+                  >
+                    <option value="draft">📝 Brouillon</option>
+                    <option value="sent">✉️ Envoyée</option>
+                    <option value="signed">✅ Signée</option>
+                  </select>
                 </td>
                 <td style="text-align: right; white-space: nowrap;">
-                  @if (l.status === 'draft') {
-                    <button
-                      type="button"
-                      class="admin-btn-action"
-                      title="Marquer comme envoyée au client"
-                      [disabled]="busy"
-                      (click)="changeLetterStatus(l, 'sent')"
+                  <button
+                    type="button"
+                    class="kora-menu-trigger"
+                    [class.open]="openActionMenuKey === 'letter:' + l.id"
+                    (click)="toggleActionMenu('letter:' + l.id, $event, 310)"
+                  >
+                    Actions <span class="kora-menu-caret">▾</span>
+                  </button>
+                  @if (openActionMenuKey === 'letter:' + l.id) {
+                    <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                    <div
+                      class="kora-action-dropdown"
+                      [style.top.px]="actionMenuPos.top"
+                      [style.bottom.px]="actionMenuPos.bottom"
+                      [style.right.px]="actionMenuPos.right"
+                      (click)="$event.stopPropagation()"
                     >
-                      ✉️
-                    </button>
-                  }
-                  <button
-                    type="button"
-                    class="admin-btn-action primary"
-                    title="Télécharger en Word (.docx)"
-                    [disabled]="busy"
-                    (click)="downloadLetterDocx(l)"
-                  >
-                    📥 Word
-                  </button>
-                  <button
-                    type="button"
-                    class="admin-btn-action primary"
-                    title="Télécharger en PDF (.pdf)"
-                    [disabled]="busy"
-                    (click)="downloadLetterPdf(l)"
-                  >
-                    📕 PDF
-                  </button>
-                  <button
-                    type="button"
-                    class="admin-btn-action"
-                    title="Archiver dans un dossier client"
-                    [disabled]="busy"
-                    (click)="openSaveToFolderModal('letter', l)"
-                  >
-                    🗂️ Dossier
-                  </button>
-                  <button
-                    type="button"
-                    class="admin-btn-action"
-                    title="Modifier cette lettre"
-                    [disabled]="busy"
-                    (click)="startEditLetter(l)"
-                  >
-                    ✏️
-                  </button>
-                  <button
-                    type="button"
-                    class="admin-btn-action"
-                    title="Dupliquer pour un nouveau client"
-                    [disabled]="busy"
-                    (click)="duplicateLetter(l)"
-                  >
-                    📋
-                  </button>
-                  @if (vm.canManage) {
-                    <button
-                      type="button"
-                      class="admin-btn-action danger"
-                      title="Supprimer"
-                      [disabled]="busy"
-                      (click)="deleteLetter(l)"
-                    >
-                      🗑️
-                    </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item primary"
+                        (click)="closeActionMenu(); downloadLetterPdf(l)"
+                      >
+                        <span>📕</span> Exporter en PDF (.pdf)
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item primary"
+                        (click)="closeActionMenu(); downloadLetterDocx(l)"
+                      >
+                        <span>📥</span> Exporter en Word (.docx)
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); openSaveToFolderModal('letter', l)"
+                      >
+                        <span>🗂️</span> Enregistrer dans un dossier
+                      </button>
+                      <div class="kora-dropdown-divider"></div>
+                      @if (l.status === 'draft') {
+                        <button
+                          type="button"
+                          class="kora-dropdown-item"
+                          (click)="closeActionMenu(); changeLetterStatus(l, 'sent')"
+                        >
+                          <span>✉️</span> Marquer comme envoyée
+                        </button>
+                      }
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); startEditLetter(l)"
+                      >
+                        <span>✏️</span> Modifier la lettre
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); duplicateLetter(l)"
+                      >
+                        <span>📋</span> Dupliquer
+                      </button>
+                      @if (vm.canManage) {
+                        <div class="kora-dropdown-divider"></div>
+                        <button
+                          type="button"
+                          class="kora-dropdown-item danger"
+                          (click)="closeActionMenu(); deleteLetter(l)"
+                        >
+                          <span>🗑️</span> Supprimer
+                        </button>
+                      }
+                    </div>
                   }
                 </td>
               </tr>
@@ -752,12 +1064,95 @@
                   }
                 </td>
                 <td style="text-align: right; white-space: nowrap;" (click)="$event.stopPropagation()">
-                  <button type="button" class="admin-btn-action" (click)="openFneBatch(b.id, 1)">👁️ Ouvrir</button>
-                  <button type="button" class="admin-btn-action primary" (click)="exportFne(b, 'csv')">📥 CSV</button>
-                  <button type="button" class="admin-btn-action" (click)="exportFne(b, 'sage')">📥 Sage</button>
-                  <button type="button" class="admin-btn-action" title="Enregistrer en Sage / CSV dans un dossier" (click)="openSaveToFolderModal('fne', b)">🗂️ Dossier</button>
-                  @if (vm.canManage) {
-                    <button type="button" class="admin-btn-action danger" (click)="deleteFneBatch(b)">🗑️</button>
+                  <div class="kora-row-actions">
+                    <button
+                      type="button"
+                      class="admin-btn-action primary"
+                      [disabled]="fneLoadingBatchId === b.id"
+                      (click)="openFneBatch(b.id, 1, 'analysis')"
+                    >
+                      @if (fneLoadingBatchId === b.id && fneBatchView === 'analysis') {
+                        <span class="kora-spinner kora-spinner-xs"></span> Chargement…
+                      } @else {
+                        📊 Analyses
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="kora-menu-trigger"
+                      [class.open]="openActionMenuKey === 'fne:' + b.id"
+                      (click)="toggleActionMenu('fne:' + b.id, $event, 310)"
+                    >
+                      @if (fneDownloadingPdfId === b.id) {
+                        <span class="kora-spinner kora-spinner-xs"></span>
+                      }
+                      Actions <span class="kora-menu-caret">▾</span>
+                    </button>
+                  </div>
+                  @if (openActionMenuKey === 'fne:' + b.id) {
+                    <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                    <div
+                      class="kora-action-dropdown"
+                      [style.top.px]="actionMenuPos.top"
+                      [style.bottom.px]="actionMenuPos.bottom"
+                      [style.right.px]="actionMenuPos.right"
+                      (click)="$event.stopPropagation()"
+                    >
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); openFneBatch(b.id, 1, 'invoices')"
+                      >
+                        <span>👁️</span> Voir les factures
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item primary"
+                        (click)="closeActionMenu(); openFneBatch(b.id, 1, 'analysis')"
+                      >
+                        <span>📊</span> Voir les analyses SYSCOHADA
+                      </button>
+                      <div class="kora-dropdown-divider"></div>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); exportFne(b, 'sage')"
+                      >
+                        <span>📥</span> Exporter Sage 100 (.txt)
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); exportFne(b, 'csv')"
+                      >
+                        <span>📈</span> Exporter Excel / CSV
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        [disabled]="fneDownloadingPdfId === b.id"
+                        (click)="closeActionMenu(); downloadFneAnalysisPdf(b)"
+                      >
+                        <span>📑</span> Exporter Rapport Analyse (.pdf)
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); openSaveToFolderModal('fne', b)"
+                      >
+                        <span>🗂️</span> Enregistrer dans un dossier
+                      </button>
+                      @if (vm.canManage) {
+                        <div class="kora-dropdown-divider"></div>
+                        <button
+                          type="button"
+                          class="kora-dropdown-item danger"
+                          (click)="closeActionMenu(); deleteFneBatch(b)"
+                        >
+                          <span>🗑️</span> Supprimer le lot
+                        </button>
+                      }
+                    </div>
                   }
                 </td>
               </tr>
@@ -774,17 +1169,652 @@
 
       @if (selectedFneBatch) {
         <div class="project-detail-box" style="margin-top: 18px; border-radius: 8px;">
-          <div class="panel-heading" style="margin-bottom: 12px;">
+          <div class="panel-heading" style="margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
             <h4 style="margin: 0;">
-              📋 Détail du lot : {{ selectedFneBatch.dossier_name }} ({{ fneInvoicesTotal }} facture(s))
+              📋 Lot FNE : {{ selectedFneBatch.dossier_name }} ({{ fneInvoicesTotal }} facture(s))
             </h4>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <button type="button" class="btn small dark" (click)="exportFne(selectedFneBatch, 'csv')">📥 Exporter Excel / CSV</button>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button type="button" class="btn small outline" (click)="exportFne(selectedFneBatch, 'csv')">📊 Excel / CSV</button>
               <button type="button" class="btn small outline" (click)="exportFne(selectedFneBatch, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
-              <button type="button" class="btn small outline" (click)="openSaveToFolderModal('fne', selectedFneBatch)">🗂️ Enregistrer dans un dossier</button>
+              <button
+                type="button"
+                class="btn small dark"
+                [disabled]="fneDownloadingPdfId === selectedFneBatch.id"
+                (click)="downloadFneAnalysisPdf(selectedFneBatch)"
+              >
+                @if (fneDownloadingPdfId === selectedFneBatch.id) {
+                  <span class="kora-spinner-sm"></span> Génération PDF…
+                } @else {
+                  📑 Rapport Analyse (.pdf)
+                }
+              </button>
+              <button type="button" class="btn small outline" (click)="openSaveToFolderModal('fne', selectedFneBatch)">🗂️ Archiver en dossier</button>
             </div>
           </div>
 
+          <div class="fne-subtabs">
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="fneBatchView === 'invoices'"
+              (click)="switchFneBatchView('invoices')"
+            >
+              📋 Factures &amp; Imputations ({{ fneInvoicesTotal }})
+            </button>
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="fneBatchView === 'analysis'"
+              (click)="switchFneBatchView('analysis')"
+            >
+              📊 Analyses &amp; Synthèse SYSCOHADA
+            </button>
+          </div>
+
+          @if (fneBatchView === 'analysis') {
+            <!-- Barre de sélection de période & périmètre -->
+            <div class="analysis-filter-bar">
+              <div class="analysis-filter-row">
+                <div class="analysis-period-pills">
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisPeriod === 'all'"
+                    (click)="setAnalysisPeriod('all')"
+                  >
+                    Toute la période
+                  </button>
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisPeriod === 'year'"
+                    (click)="setAnalysisPeriod('year')"
+                  >
+                    📅 Par année
+                  </button>
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisPeriod === 'quarter'"
+                    (click)="setAnalysisPeriod('quarter')"
+                  >
+                    📆 Par trimestre
+                  </button>
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisPeriod === 'month'"
+                    (click)="setAnalysisPeriod('month')"
+                  >
+                    🗓️ Par mois
+                  </button>
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisPeriod === 'custom'"
+                    (click)="setAnalysisPeriod('custom')"
+                  >
+                    ↔️ Date à date
+                  </button>
+                </div>
+
+                <div class="analysis-scope-toggle">
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisScope === 'batch'"
+                    title="Analyser uniquement ce lot FNE"
+                    (click)="setAnalysisScope('batch')"
+                  >
+                    Ce lot
+                  </button>
+                  <button
+                    type="button"
+                    class="analysis-pill"
+                    [class.active]="analysisScope === 'dossier'"
+                    title="Fusionner tous les lots FNE importés pour ce même client"
+                    (click)="setAnalysisScope('dossier')"
+                  >
+                    🏢 Tout le client (cumul annuel)
+                  </button>
+                </div>
+              </div>
+
+              @if (analysisPeriod !== 'all') {
+                <div class="analysis-filter-controls">
+                  @if (analysisPeriod === 'year' || analysisPeriod === 'quarter' || analysisPeriod === 'month') {
+                    <label class="analysis-inline-field">
+                      <span>Année</span>
+                      <select
+                        [value]="analysisYear"
+                        (change)="analysisYear = $any($event.target).value; applyAnalysisFilter()"
+                      >
+                        @for (y of analysisYearOptions; track y) {
+                          <option [value]="y">{{ y }}</option>
+                        }
+                      </select>
+                    </label>
+                  }
+                  @if (analysisPeriod === 'quarter') {
+                    <label class="analysis-inline-field">
+                      <span>Trimestre</span>
+                      <select
+                        [value]="analysisQuarter"
+                        (change)="analysisQuarter = $any($event.target).value; applyAnalysisFilter()"
+                      >
+                        <option value="1">T1 (Jan – Mar)</option>
+                        <option value="2">T2 (Avr – Juin)</option>
+                        <option value="3">T3 (Juil – Sep)</option>
+                        <option value="4">T4 (Oct – Déc)</option>
+                      </select>
+                    </label>
+                  }
+                  @if (analysisPeriod === 'month') {
+                    <label class="analysis-inline-field">
+                      <span>Mois</span>
+                      <select
+                        [value]="analysisMonth"
+                        (change)="analysisMonth = $any($event.target).value; applyAnalysisFilter()"
+                      >
+                        @for (m of frenchMonths; track m.value) {
+                          <option [value]="m.value">{{ m.label }}</option>
+                        }
+                      </select>
+                    </label>
+                  }
+                  @if (analysisPeriod === 'custom') {
+                    <label class="analysis-inline-field">
+                      <span>Du</span>
+                      <input
+                        type="date"
+                        [value]="analysisDateFrom"
+                        (change)="analysisDateFrom = $any($event.target).value"
+                      />
+                    </label>
+                    <label class="analysis-inline-field">
+                      <span>Au</span>
+                      <input
+                        type="date"
+                        [value]="analysisDateTo"
+                        (change)="analysisDateTo = $any($event.target).value"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      class="btn small dark"
+                      [disabled]="fneAnalysisLoading"
+                      (click)="applyAnalysisFilter()"
+                    >
+                      ⚡ Appliquer la période
+                    </button>
+                  }
+                  @if (fneAnalysis?.period_label) {
+                    <span class="tag" style="margin-left: auto;">
+                      Période active : {{ fneAnalysis.period_label }}
+                    </span>
+                  }
+                </div>
+              }
+            </div>
+
+            @if (fneAnalysisLoading || fneBatchLoading) {
+              <div class="fne-loading-card">
+                <div class="fne-loading-head">
+                  <span class="kora-spinner"></span>
+                  <div>
+                    <strong>Calcul des analyses SYSCOHADA &amp; TVA DGI en cours…</strong>
+                    <div class="muted" style="font-size: 12px;">
+                      Ventilation TVA, regroupement par NCC, équilibre pré-comptable et contrôles qualité
+                    </div>
+                  </div>
+                </div>
+                <div class="fne-skeleton-kpis">
+                  <div class="kora-skeleton-box"></div>
+                  <div class="kora-skeleton-box"></div>
+                  <div class="kora-skeleton-box"></div>
+                  <div class="kora-skeleton-box"></div>
+                </div>
+                <div class="kora-skeleton-line"></div>
+                <div class="kora-skeleton-line short"></div>
+              </div>
+            } @else if (fneAnalysis) {
+              <div class="fne-analysis-wrap">
+                <!-- 1. KPIs Exécutifs -->
+                <div class="fne-kpi-grid">
+                  <div class="fne-kpi-card">
+                    <span class="fne-kpi-label">ACHATS &amp; IMMO (TTC)</span>
+                    <strong class="fne-kpi-val">{{ formatFcfa(fneAnalysis.kpis.purchases_ttc) }}</strong>
+                    <small class="muted">
+                      HT : {{ formatFcfa(fneAnalysis.kpis.purchases_ht) }} · {{ fneAnalysis.kpis.purchase_count }} facture(s)
+                    </small>
+                  </div>
+                  <div class="fne-kpi-card">
+                    <span class="fne-kpi-label">VENTES / CA (TTC)</span>
+                    <strong class="fne-kpi-val">{{ formatFcfa(fneAnalysis.kpis.sales_ttc) }}</strong>
+                    <small class="muted">
+                      HT : {{ formatFcfa(fneAnalysis.kpis.sales_ht) }} · {{ fneAnalysis.kpis.sale_count }} facture(s)
+                      @if (fneAnalysis.kpis.gross_margin_rate !== null) {
+                        · Marge : {{ fneAnalysis.kpis.gross_margin_rate }}%
+                      }
+                    </small>
+                  </div>
+                  <div class="fne-kpi-card" [class.kpi-credit]="fneAnalysis.kpis.tva_net_payable < 0" [class.kpi-due]="fneAnalysis.kpis.tva_net_payable > 0">
+                    <span class="fne-kpi-label">
+                      {{ fneAnalysis.kpis.tva_net_payable >= 0 ? 'TVA NETTE À PAYER (DGI)' : 'CRÉDIT DE TVA (DGI)' }}
+                    </span>
+                    <strong class="fne-kpi-val">{{ formatFcfa(fneAnalysis.kpis.tva_net_payable < 0 ? -fneAnalysis.kpis.tva_net_payable : fneAnalysis.kpis.tva_net_payable) }}</strong>
+                    <small class="muted">
+                      Collectée : {{ formatFcfa(fneAnalysis.kpis.tva_collected) }} · Déductible : {{ formatFcfa(fneAnalysis.kpis.tva_deductible) }}
+                    </small>
+                  </div>
+                  <div class="fne-kpi-card">
+                    <span class="fne-kpi-label">CONTRÔLE &amp; FIABILITÉ</span>
+                    <strong class="fne-kpi-val">
+                      {{ fneAnalysis.syscohada_balance.balanced ? '✓ Équilibré' : '⚠️ À vérifier' }}
+                    </strong>
+                    <small class="muted">
+                      {{ fneAnalysis.kpis.valid_count }} valides · {{ fneAnalysis.kpis.assets_count }} immo · {{ fneAnalysis.kpis.duplicate_count }} doublon(s)
+                    </small>
+                  </div>
+                </div>
+
+                <!-- 1 bis. Diagrammes & Graphes interactifs téléchargeables (PNG HD) -->
+                <kora-fne-charts [analysis]="fneAnalysis" />
+
+                <!-- 2. Synthèse Annuelle -->
+                @if (fneAnalysis.yearly?.length) {
+                  <div class="fne-analysis-block">
+                    <h5>📆 Synthèse Annuelle (HT &amp; Position TVA)</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Année</th>
+                            <th style="text-align: right;">Factures</th>
+                            <th style="text-align: right;">Ventes HT</th>
+                            <th style="text-align: right;">Achats HT</th>
+                            <th style="text-align: right;">TVA Collectée</th>
+                            <th style="text-align: right;">TVA Déductible</th>
+                            <th style="text-align: right;">Position TVA</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (y of fneAnalysis.yearly; track y.year) {
+                            <tr>
+                              <td><strong>{{ y.year }}</strong></td>
+                              <td style="text-align: right;">{{ y.purchase_count + y.sale_count }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(y.sales_ht) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(y.purchases_ht) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(y.tva_collected) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(y.tva_deductible) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">
+                                @if (y.tva_net >= 0) {
+                                  <span class="tag">À payer : {{ formatFcfa(y.tva_net) }}</span>
+                                } @else {
+                                  <span class="status-badge green">Crédit : {{ formatFcfa(-y.tva_net) }}</span>
+                                }
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
+
+                <!-- 2. Tableau Déclaration TVA DGI -->
+                <div class="fne-analysis-block">
+                  <h5>🧾 1. Synthèse Déclaration TVA (DGI Côte d’Ivoire)</h5>
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Sens</th>
+                          <th>Régime / Catégorie TVA</th>
+                          <th style="text-align: right;">Taux</th>
+                          <th style="text-align: right;">Factures</th>
+                          <th style="text-align: right;">Base HT</th>
+                          <th style="text-align: right;">Montant TVA</th>
+                          <th style="text-align: right;">Total TTC</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (r of fneAnalysis.tva_breakdown; track r.direction + r.category + r.rate) {
+                          <tr>
+                            <td>
+                              <span class="tag">{{ r.direction === 'sale' ? 'Vente (Collectée)' : 'Achat (Déductible)' }}</span>
+                            </td>
+                            <td><strong>{{ r.category }}</strong></td>
+                            <td style="text-align: right;">{{ r.rate }}%</td>
+                            <td style="text-align: right;">{{ r.count }}</td>
+                            <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(r.base_ht) }}</td>
+                            <td style="text-align: right; white-space: nowrap;"><strong>{{ formatFcfa(r.tva_amount) }}</strong></td>
+                            <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(r.total_ttc) }}</td>
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- 3. Évolution Mensuelle -->
+                @if (fneAnalysis.monthly.length) {
+                  <div class="fne-analysis-block">
+                    <h5>📅 2. Ventilation Mensuelle (HT &amp; Position TVA)</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Mois</th>
+                            <th style="text-align: right;">Ventes HT</th>
+                            <th style="text-align: right;">Achats HT</th>
+                            <th style="text-align: right;">TVA Collectée</th>
+                            <th style="text-align: right;">TVA Déductible</th>
+                            <th style="text-align: right;">Position TVA</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (m of fneAnalysis.monthly; track m.month) {
+                            <tr>
+                              <td><strong>{{ m.month }}</strong></td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(m.sales_ht) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(m.purchases_ht) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(m.tva_collected) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(m.tva_deductible) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">
+                                @if (m.tva_net >= 0) {
+                                  <span class="tag">À payer : {{ formatFcfa(m.tva_net) }}</span>
+                                } @else {
+                                  <span class="status-badge green">Crédit : {{ formatFcfa(-m.tva_net) }}</span>
+                                }
+                              </td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
+
+                <!-- 4. Top Fournisseurs & Top Clients regroupés par NCC -->
+                <div class="fne-two-col">
+                  @if (fneAnalysis.top_suppliers.length) {
+                    <div class="fne-analysis-block">
+                      <h5>🏢 3. Top Fournisseurs (regroupés par NCC)</h5>
+                      <div class="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Fournisseur / NCC</th>
+                              <th style="text-align: right;">Nb</th>
+                              <th style="text-align: right;">Total TTC</th>
+                              <th style="width: 90px;">Part</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (s of fneAnalysis.top_suppliers; track s.ncc + s.name) {
+                              <tr>
+                                <td>
+                                  <strong>{{ s.name }}</strong>
+                                  <div class="muted" style="font-size: 11px;">NCC : {{ s.ncc }} · Cpt {{ s.account }}</div>
+                                </td>
+                                <td style="text-align: right;">{{ s.count }}</td>
+                                <td style="text-align: right; white-space: nowrap;"><strong>{{ formatFcfa(s.total_ttc) }}</strong></td>
+                                <td>
+                                  <div class="share-bar-wrap">
+                                    <div class="share-bar-fill" [style.width.%]="s.share_pct"></div>
+                                  </div>
+                                  <small class="muted">{{ s.share_pct }}%</small>
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  }
+
+                  @if (fneAnalysis.top_clients.length) {
+                    <div class="fne-analysis-block">
+                      <h5>🤝 Top Clients (regroupés par NCC)</h5>
+                      <div class="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Client / NCC</th>
+                              <th style="text-align: right;">Nb</th>
+                              <th style="text-align: right;">Total TTC</th>
+                              <th style="width: 90px;">Part</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (c of fneAnalysis.top_clients; track c.ncc + c.name) {
+                              <tr>
+                                <td>
+                                  <strong>{{ c.name }}</strong>
+                                  <div class="muted" style="font-size: 11px;">NCC : {{ c.ncc }} · Cpt {{ c.account }}</div>
+                                </td>
+                                <td style="text-align: right;">{{ c.count }}</td>
+                                <td style="text-align: right; white-space: nowrap;"><strong>{{ formatFcfa(c.total_ttc) }}</strong></td>
+                                <td>
+                                  <div class="share-bar-wrap">
+                                    <div class="share-bar-fill" [style.width.%]="c.share_pct"></div>
+                                  </div>
+                                  <small class="muted">{{ c.share_pct }}%</small>
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  }
+                </div>
+
+                <!-- 5. Balance Pré-comptable SYSCOHADA & Modes de paiement -->
+                <div class="fne-two-col">
+                  <div class="fne-analysis-block">
+                    <h5>⚖️ 4. Balance Pré-comptable SYSCOHADA (identique à Sage)</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Compte</th>
+                            <th>Intitulé</th>
+                            <th style="text-align: right;">Débit</th>
+                            <th style="text-align: right;">Crédit</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (b of fneAnalysis.syscohada_balance.rows; track b.account) {
+                            <tr>
+                              <td><code>{{ b.account }}</code></td>
+                              <td style="font-size: 12.5px;">{{ b.label }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ b.debit ? formatFcfa(b.debit) : '—' }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ b.credit ? formatFcfa(b.credit) : '—' }}</td>
+                            </tr>
+                          }
+                          <tr style="background: #f0f9ff; font-weight: 700;">
+                            <td colspan="2">
+                              TOTAL ({{ fneAnalysis.syscohada_balance.balanced ? '✓ Équilibre Débit = Crédit' : '⚠️ Écart détecté' }})
+                            </td>
+                            <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(fneAnalysis.syscohada_balance.total_debit) }}</td>
+                            <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(fneAnalysis.syscohada_balance.total_credit) }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  @if (fneAnalysis.payment_modes.length) {
+                    <div class="fne-analysis-block">
+                      <h5>💳 5. Répartition par Mode de Paiement</h5>
+                      <div class="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Mode de paiement</th>
+                              <th style="text-align: right;">Factures</th>
+                              <th style="text-align: right;">Total TTC</th>
+                              <th style="text-align: right;">Part</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (pm of fneAnalysis.payment_modes; track pm.mode) {
+                              <tr>
+                                <td><strong>{{ pm.mode }}</strong></td>
+                                <td style="text-align: right;">{{ pm.count }}</td>
+                                <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(pm.total_ttc) }}</td>
+                                <td style="text-align: right;">{{ pm.share_pct }}%</td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  }
+                </div>
+
+                <!-- 6. Audit Fiscal DGI, Concentration 80/20 & Croisement FNE <-> Banque -->
+                @if (fneAnalysis.audit_insights) {
+                  <div class="fne-analysis-block">
+                    <h5>🛡️ 6. Audit Fiscal DGI, Concentration &amp; Rapprochement Banque</h5>
+                    <div class="fne-kpi-grid" style="margin-bottom: 10px;">
+                      <div class="fne-kpi-card" [class.kpi-due]="fneAnalysis.audit_insights.cash_risk_count === 0">
+                        <span class="fne-kpi-label">SEUIL ESPÈCES DGI (≥ 250 000 F)</span>
+                        <strong class="fne-kpi-val">
+                          {{ fneAnalysis.audit_insights.cash_risk_count === 0 ? '✓ Conforme' : fneAnalysis.audit_insights.cash_risk_count + ' alerte(s)' }}
+                        </strong>
+                        <small class="muted">
+                          {{ fneAnalysis.audit_insights.cash_risk_count > 0 ? formatFcfa(fneAnalysis.audit_insights.cash_risk_total_ttc) + ' à risque fiscal' : 'Aucun paiement cash au-dessus du seuil' }}
+                        </small>
+                      </div>
+                      <div class="fne-kpi-card">
+                        <span class="fne-kpi-label">CONCENTRATION TOP 3 (PARETO)</span>
+                        <strong class="fne-kpi-val">
+                          Fourn. {{ fneAnalysis.audit_insights.top3_suppliers_share_pct }}%
+                        </strong>
+                        <small class="muted">
+                          @if (fneAnalysis.audit_insights.top3_suppliers_share_pct >= 70) {
+                            ⚠️ Dépendance élevée ·
+                          }
+                          Ticket moy. : {{ formatFcfa(fneAnalysis.audit_insights.avg_purchase_ttc) }}
+                        </small>
+                      </div>
+                      <div class="fne-kpi-card">
+                        <span class="fne-kpi-label">COMPLÉTUDE &amp; SÉQUENCE FNE</span>
+                        <strong class="fne-kpi-val">
+                          {{ fneAnalysis.audit_insights.missing_ncc_count + fneAnalysis.audit_insights.missing_date_count === 0 ? '✓ 100 % Complet' : (fneAnalysis.audit_insights.missing_ncc_count + fneAnalysis.audit_insights.missing_date_count) + ' manquant(s)' }}
+                        </strong>
+                        <small class="muted">
+                          {{ fneAnalysis.audit_insights.missing_ncc_count }} sans NCC · {{ fneAnalysis.audit_insights.sale_sequence_gaps?.length || 0 }} rupture(s) n° ventes
+                        </small>
+                      </div>
+                      <div class="fne-kpi-card" [class.kpi-credit]="fneAnalysis.bank_cross_check?.bank_statements_found > 0">
+                        <span class="fne-kpi-label">CROISEMENT FNE ↔ BANQUE</span>
+                        @if (fneAnalysis.bank_cross_check?.bank_statements_found > 0) {
+                          <strong class="fne-kpi-val">{{ fneAnalysis.bank_cross_check.match_rate_pct }}% réglées</strong>
+                          <small class="muted">
+                            {{ fneAnalysis.bank_cross_check.matched_count }} retrouvée(s) · {{ fneAnalysis.bank_cross_check.unmatched_count }} non payée(s) ({{ formatFcfa(fneAnalysis.bank_cross_check.unmatched_ttc) }})
+                          </small>
+                        } @else {
+                          <strong class="fne-kpi-val">—</strong>
+                          <small class="muted">Importez un relevé du même client pour croiser</small>
+                        }
+                      </div>
+                    </div>
+
+                    @if (fneAnalysis.bank_cross_check?.unpaid_items?.length) {
+                      <div class="table-wrap" style="margin-top: 8px;">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Factures FNE non retrouvées en banque ({{ fneAnalysis.bank_cross_check.unmatched_count }})</th>
+                              <th>Date</th>
+                              <th>Tiers</th>
+                              <th style="text-align: right;">Montant TTC</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (u of fneAnalysis.bank_cross_check.unpaid_items; track u.invoice_number + $index) {
+                              <tr>
+                                <td>
+                                  <span class="tag">{{ u.direction === 'sale' ? 'Créance 411' : 'Dette 401' }}</span>
+                                  <strong>{{ u.invoice_number }}</strong>
+                                </td>
+                                <td class="muted">{{ u.invoice_date || '—' }}</td>
+                                <td>{{ u.third_party }}</td>
+                                <td style="text-align: right; white-space: nowrap;"><strong>{{ formatFcfa(u.amount_ttc) }}</strong></td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    }
+                  </div>
+                }
+
+                <!-- 7. Points d'attention & Alertes -->
+                @if (fneAnalysis.alerts.length) {
+                  <div class="fne-analysis-block">
+                    <h5>⚠️ 7. Points d’attention &amp; Contrôles Comptables ({{ fneAnalysis.alerts.length }})</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Type</th>
+                            <th>Facture / Date</th>
+                            <th>Tiers</th>
+                            <th style="text-align: right;">TTC</th>
+                            <th>Recommandation</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (a of fneAnalysis.alerts; track a.kind + a.invoice_number + $index) {
+                            <tr>
+                              <td>
+                                @if (a.kind === 'asset') {
+                                  <span class="tag urgent">🏗️ Immobilisation</span>
+                                } @else if (a.kind === 'duplicate') {
+                                  <span class="tag urgent">🔁 Doublon</span>
+                                } @else if (a.kind === 'cash_risk') {
+                                  <span class="tag urgent">💵 Espèces DGI</span>
+                                } @else if (a.kind === 'arithmetic') {
+                                  <span class="tag urgent">⚠️ Écart</span>
+                                } @else {
+                                  <span class="tag">ℹ️ Exonéré 0%</span>
+                                }
+                              </td>
+                              <td>
+                                <strong>{{ a.invoice_number }}</strong>
+                                @if (a.invoice_date) {
+                                  <div class="muted" style="font-size: 11px;">{{ a.invoice_date }}</div>
+                                }
+                              </td>
+                              <td>{{ a.third_party }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(a.amount_ttc) }}</td>
+                              <td style="font-size: 12.5px;">{{ a.message }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          } @else {
+          @if (fneBatchLoading && !fneInvoices.length) {
+            <div class="fne-loading-card">
+              <div class="fne-loading-head">
+                <span class="kora-spinner"></span>
+                <strong>Chargement des factures du lot…</strong>
+              </div>
+              <div class="kora-skeleton-line"></div>
+              <div class="kora-skeleton-line"></div>
+              <div class="kora-skeleton-line short"></div>
+            </div>
+          } @else {
           <div class="table-wrap">
             <table>
               <thead>
@@ -869,6 +1899,8 @@
               <span class="pagination-info">Page {{ fneInvoicesPage }} / {{ fneInvoicesPageCount }} · {{ fneInvoicesTotal }} factures</span>
               <button type="button" class="btn small outline" [disabled]="fneInvoicesPage >= fneInvoicesPageCount" (click)="openFneBatch(selectedFneBatch.id, fneInvoicesPage + 1)">Suivant →</button>
             </div>
+          }
+          }
           }
         </div>
       }
@@ -969,12 +2001,95 @@
                   Crédit : {{ formatFcfa(s.total_credit) }}
                 </td>
                 <td style="text-align: right; white-space: nowrap;" (click)="$event.stopPropagation()">
-                  <button type="button" class="admin-btn-action" (click)="openBankStatement(s.id)">👁️ Ouvrir</button>
-                  <button type="button" class="admin-btn-action primary" (click)="exportBank(s, 'csv')">📥 CSV</button>
-                  <button type="button" class="admin-btn-action" (click)="exportBank(s, 'sage')">📥 Sage</button>
-                  <button type="button" class="admin-btn-action" title="Enregistrer en Sage / CSV dans un dossier" (click)="openSaveToFolderModal('bank', s)">🗂️ Dossier</button>
-                  @if (vm.canManage) {
-                    <button type="button" class="admin-btn-action danger" (click)="deleteBankStatement(s)">🗑️</button>
+                  <div class="kora-row-actions">
+                    <button
+                      type="button"
+                      class="admin-btn-action primary"
+                      [disabled]="bankLoadingStatementId === s.id"
+                      (click)="openBankStatement(s.id, 1, 'analysis')"
+                    >
+                      @if (bankLoadingStatementId === s.id && bankDetailView === 'analysis') {
+                        <span class="kora-spinner kora-spinner-xs"></span> Chargement…
+                      } @else {
+                        📊 Analyses
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="kora-menu-trigger"
+                      [class.open]="openActionMenuKey === 'bank:' + s.id"
+                      (click)="toggleActionMenu('bank:' + s.id, $event, 310)"
+                    >
+                      @if (bankDownloadingPdfId === s.id) {
+                        <span class="kora-spinner kora-spinner-xs"></span>
+                      }
+                      Actions <span class="kora-menu-caret">▾</span>
+                    </button>
+                  </div>
+                  @if (openActionMenuKey === 'bank:' + s.id) {
+                    <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                    <div
+                      class="kora-action-dropdown"
+                      [style.top.px]="actionMenuPos.top"
+                      [style.bottom.px]="actionMenuPos.bottom"
+                      [style.right.px]="actionMenuPos.right"
+                      (click)="$event.stopPropagation()"
+                    >
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); openBankStatement(s.id, 1, 'ops')"
+                      >
+                        <span>👁️</span> Voir les opérations
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item primary"
+                        (click)="closeActionMenu(); openBankStatement(s.id, 1, 'analysis')"
+                      >
+                        <span>📊</span> Analyses &amp; Audit Bancaire
+                      </button>
+                      <div class="kora-dropdown-divider"></div>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); exportBank(s, 'sage')"
+                      >
+                        <span>📥</span> Exporter Sage 100 (.txt)
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); exportBank(s, 'csv')"
+                      >
+                        <span>📈</span> Exporter Excel / CSV
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        [disabled]="bankDownloadingPdfId === s.id"
+                        (click)="closeActionMenu(); downloadBankAnalysisPdf(s)"
+                      >
+                        <span>📑</span> Exporter Rapport Audit (.pdf)
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
+                        (click)="closeActionMenu(); openSaveToFolderModal('bank', s)"
+                      >
+                        <span>🗂️</span> Enregistrer dans un dossier
+                      </button>
+                      @if (vm.canManage) {
+                        <div class="kora-dropdown-divider"></div>
+                        <button
+                          type="button"
+                          class="kora-dropdown-item danger"
+                          (click)="closeActionMenu(); deleteBankStatement(s)"
+                        >
+                          <span>🗑️</span> Supprimer le relevé
+                        </button>
+                      }
+                    </div>
                   }
                 </td>
               </tr>
@@ -1013,11 +2128,400 @@
                 </span>
                 <input type="file" accept=".csv,text/csv" (change)="reconcileWithLedger($event)" hidden />
               </label>
-              <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'csv')">📥 Export CSV</button>
+              <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'csv')">📊 CSV</button>
               <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
-              <button type="button" class="btn small outline" (click)="openSaveToFolderModal('bank', selectedStatement)">🗂️ Enregistrer dans un dossier</button>
+              <button
+                type="button"
+                class="btn small dark"
+                [disabled]="bankDownloadingPdfId === selectedStatement.id"
+                (click)="downloadBankAnalysisPdf(selectedStatement)"
+              >
+                @if (bankDownloadingPdfId === selectedStatement.id) {
+                  <span class="kora-spinner-sm"></span> Génération PDF…
+                } @else {
+                  📑 Rapport Audit (.pdf)
+                }
+              </button>
+              <button type="button" class="btn small outline" (click)="openSaveToFolderModal('bank', selectedStatement)">🗂️ Archiver en dossier</button>
             </div>
           </div>
+
+          <div class="fne-subtabs">
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="bankDetailView === 'ops'"
+              (click)="switchBankDetailView('ops')"
+            >
+              📋 Opérations &amp; Rapprochement ({{ bankOpsTotal }})
+            </button>
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="bankDetailView === 'analysis'"
+              (click)="switchBankDetailView('analysis')"
+            >
+              📊 Analyses &amp; Audit Bancaire
+            </button>
+          </div>
+
+          @if (bankDetailView === 'analysis') {
+            <!-- Barre de sélection de période Bancaire -->
+            <div class="analysis-filter-bar">
+              <div class="analysis-filter-row">
+                <div class="analysis-period-pills">
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisPeriod === 'all'" (click)="setBankAnalysisPeriod('all')">
+                    Toute la période
+                  </button>
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisPeriod === 'year'" (click)="setBankAnalysisPeriod('year')">
+                    📅 Par année
+                  </button>
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisPeriod === 'quarter'" (click)="setBankAnalysisPeriod('quarter')">
+                    📆 Par trimestre
+                  </button>
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisPeriod === 'month'" (click)="setBankAnalysisPeriod('month')">
+                    🗓️ Par mois
+                  </button>
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisPeriod === 'custom'" (click)="setBankAnalysisPeriod('custom')">
+                    ↔️ Date à date
+                  </button>
+                </div>
+                <div class="analysis-scope-toggle">
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisScope === 'statement'" (click)="setBankAnalysisScope('statement')">
+                    Ce relevé
+                  </button>
+                  <button type="button" class="analysis-pill" [class.active]="bankAnalysisScope === 'dossier'" (click)="setBankAnalysisScope('dossier')">
+                    🏦 Tout le client (cumul annuel)
+                  </button>
+                </div>
+              </div>
+
+              @if (bankAnalysisPeriod !== 'all') {
+                <div class="analysis-filter-controls">
+                  @if (bankAnalysisPeriod === 'year' || bankAnalysisPeriod === 'quarter' || bankAnalysisPeriod === 'month') {
+                    <label class="analysis-inline-field">
+                      <span>Année</span>
+                      <select [value]="bankAnalysisYear" (change)="bankAnalysisYear = $any($event.target).value; applyBankAnalysisFilter()">
+                        @for (y of bankAnalysisYearOptions; track y) {
+                          <option [value]="y">{{ y }}</option>
+                        }
+                      </select>
+                    </label>
+                  }
+                  @if (bankAnalysisPeriod === 'quarter') {
+                    <label class="analysis-inline-field">
+                      <span>Trimestre</span>
+                      <select [value]="bankAnalysisQuarter" (change)="bankAnalysisQuarter = $any($event.target).value; applyBankAnalysisFilter()">
+                        <option value="1">T1 (Jan – Mar)</option>
+                        <option value="2">T2 (Avr – Juin)</option>
+                        <option value="3">T3 (Juil – Sep)</option>
+                        <option value="4">T4 (Oct – Déc)</option>
+                      </select>
+                    </label>
+                  }
+                  @if (bankAnalysisPeriod === 'month') {
+                    <label class="analysis-inline-field">
+                      <span>Mois</span>
+                      <select [value]="bankAnalysisMonth" (change)="bankAnalysisMonth = $any($event.target).value; applyBankAnalysisFilter()">
+                        @for (m of frenchMonths; track m.value) {
+                          <option [value]="m.value">{{ m.label }}</option>
+                        }
+                      </select>
+                    </label>
+                  }
+                  @if (bankAnalysisPeriod === 'custom') {
+                    <label class="analysis-inline-field">
+                      <span>Du</span>
+                      <input type="date" [value]="bankAnalysisDateFrom" (change)="bankAnalysisDateFrom = $any($event.target).value" />
+                    </label>
+                    <label class="analysis-inline-field">
+                      <span>Au</span>
+                      <input type="date" [value]="bankAnalysisDateTo" (change)="bankAnalysisDateTo = $any($event.target).value" />
+                    </label>
+                    <button type="button" class="btn small dark" [disabled]="bankAnalysisLoading" (click)="applyBankAnalysisFilter()">
+                      ⚡ Appliquer la période
+                    </button>
+                  }
+                  @if (bankAnalysis?.period_label) {
+                    <span class="tag" style="margin-left: auto;">Période active : {{ bankAnalysis.period_label }}</span>
+                  }
+                </div>
+              }
+            </div>
+
+            @if (bankAnalysisLoading || bankDetailLoading) {
+              <div class="fne-loading-card">
+                <div class="fne-loading-head">
+                  <span class="kora-spinner"></span>
+                  <div>
+                    <strong>Audit bancaire &amp; calcul de trésorerie en cours…</strong>
+                    <div class="muted" style="font-size: 12px;">
+                      Contrôle TOB 10 %, courbe de trésorerie, chèques, doublons et balance SYSCOHADA
+                    </div>
+                  </div>
+                </div>
+                <div class="fne-skeleton-kpis">
+                  <div class="kora-skeleton-box"></div>
+                  <div class="kora-skeleton-box"></div>
+                  <div class="kora-skeleton-box"></div>
+                  <div class="kora-skeleton-box"></div>
+                </div>
+                <div class="kora-skeleton-line"></div>
+                <div class="kora-skeleton-line short"></div>
+              </div>
+            } @else if (bankAnalysis) {
+              <div class="fne-analysis-wrap">
+                <!-- 1. 4 KPIs Trésorerie & Audit -->
+                <div class="fne-kpi-grid">
+                  <div class="fne-kpi-card kpi-credit">
+                    <span class="fne-kpi-label">ENCAISSEMENTS (CRÉDITS)</span>
+                    <strong class="fne-kpi-val">{{ formatFcfa(bankAnalysis.kpis.total_credit) }}</strong>
+                    <small class="muted">{{ bankAnalysis.kpis.credit_count }} opération(s)</small>
+                  </div>
+                  <div class="fne-kpi-card">
+                    <span class="fne-kpi-label">DÉCAISSEMENTS (DÉBITS)</span>
+                    <strong class="fne-kpi-val">{{ formatFcfa(bankAnalysis.kpis.total_debit) }}</strong>
+                    <small class="muted">{{ bankAnalysis.kpis.debit_count }} opération(s)</small>
+                  </div>
+                  <div class="fne-kpi-card kpi-due">
+                    <span class="fne-kpi-label">FLUX NET DE TRÉSORERIE</span>
+                    <strong class="fne-kpi-val">
+                      {{ bankAnalysis.kpis.net_cashflow >= 0 ? '+ ' : '− ' }}{{ formatFcfa(bankAnalysis.kpis.net_cashflow < 0 ? -bankAnalysis.kpis.net_cashflow : bankAnalysis.kpis.net_cashflow) }}
+                    </strong>
+                    <small class="muted">
+                      @if (bankAnalysis.kpis.closing_balance !== null) {
+                        Solde clôture : {{ formatFcfa(bankAnalysis.kpis.closing_balance) }}
+                      } @else {
+                        {{ bankAnalysis.kpis.operations_count }} opération(s) sur la période
+                      }
+                    </small>
+                  </div>
+                  <div class="fne-kpi-card">
+                    <span class="fne-kpi-label">COÛT RÉEL DE LA BANQUE</span>
+                    <strong class="fne-kpi-val">{{ formatFcfa(bankAnalysis.kpis.total_bank_cost) }}</strong>
+                    <small class="muted">
+                      Frais {{ formatFcfa(bankAnalysis.kpis.bank_fees_total) }} · TOB {{ formatFcfa(bankAnalysis.kpis.tob_total) }} ({{ bankAnalysis.kpis.bank_cost_ratio_pct }}%)
+                    </small>
+                  </div>
+                </div>
+
+                <!-- 2. 4 Graphes Bancaires Téléchargeables PNG HD -->
+                <kora-bank-charts [analysis]="bankAnalysis" />
+
+                <!-- 3. Audit Frais Bancaires & Contrôle TOB 10% -->
+                <div class="fne-analysis-block">
+                  <h5>🔍 1. Audit des Frais Bancaires &amp; Contrôle TOB (10 %)</h5>
+                  <div class="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Poste de coût bancaire</th>
+                          <th>Compte SYSCOHADA</th>
+                          <th style="text-align: right;">Montant</th>
+                          <th style="text-align: right;">Part / Contrôle</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (c of bankAnalysis.cost_breakdown; track c.label) {
+                          <tr>
+                            <td><strong>{{ c.label }}</strong></td>
+                            <td><code>{{ c.account }}</code></td>
+                            <td style="text-align: right; white-space: nowrap;"><strong>{{ formatFcfa(c.amount) }}</strong></td>
+                            <td style="text-align: right;">{{ c.share_pct }}%</td>
+                          </tr>
+                        }
+                        <tr style="background: #f8fafc;">
+                          <td><strong>Contrôle automatique TOB 10 %</strong> (théorique : {{ formatFcfa(bankAnalysis.kpis.expected_tob_10pct) }})</td>
+                          <td><code>445400</code></td>
+                          <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(bankAnalysis.kpis.tob_total) }}</td>
+                          <td style="text-align: right;">
+                            @if (bankAnalysis.kpis.tob_gap <= 500 && bankAnalysis.kpis.tob_gap >= -500) {
+                              <span class="status-badge green">✓ Conforme 10 %</span>
+                            } @else {
+                              <span class="tag urgent">⚠️ Écart : {{ formatFcfa(bankAnalysis.kpis.tob_gap) }}</span>
+                            }
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <!-- 4. Synthèse Annuelle & Mensuelle -->
+                @if (bankAnalysis.yearly?.length) {
+                  <div class="fne-analysis-block">
+                    <h5>📆 2. Synthèse Annuelle de Trésorerie</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Année</th>
+                            <th style="text-align: right;">Opérations</th>
+                            <th style="text-align: right;">Encaissements</th>
+                            <th style="text-align: right;">Décaissements</th>
+                            <th style="text-align: right;">Flux Net</th>
+                            <th style="text-align: right;">Frais &amp; TOB</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (y of bankAnalysis.yearly; track y.year) {
+                            <tr>
+                              <td><strong>{{ y.year }}</strong></td>
+                              <td style="text-align: right;">{{ y.count }}</td>
+                              <td style="text-align: right; color: #15803d; white-space: nowrap;">{{ formatFcfa(y.credits) }}</td>
+                              <td style="text-align: right; color: #b91c1c; white-space: nowrap;">{{ formatFcfa(y.debits) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">
+                                <strong>{{ y.net >= 0 ? '+ ' : '− ' }}{{ formatFcfa(y.net < 0 ? -y.net : y.net) }}</strong>
+                              </td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(y.fees) }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
+
+                @if (bankAnalysis.monthly?.length) {
+                  <div class="fne-analysis-block">
+                    <h5>📅 3. Ventilation Mensuelle de Trésorerie</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Mois</th>
+                            <th style="text-align: right;">Opérations</th>
+                            <th style="text-align: right;">Encaissements</th>
+                            <th style="text-align: right;">Décaissements</th>
+                            <th style="text-align: right;">Flux Net</th>
+                            <th style="text-align: right;">Frais &amp; TOB</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (m of bankAnalysis.monthly; track m.month) {
+                            <tr>
+                              <td><strong>{{ m.month }}</strong></td>
+                              <td style="text-align: right;">{{ m.count }}</td>
+                              <td style="text-align: right; color: #15803d; white-space: nowrap;">{{ formatFcfa(m.credits) }}</td>
+                              <td style="text-align: right; color: #b91c1c; white-space: nowrap;">{{ formatFcfa(m.debits) }}</td>
+                              <td style="text-align: right; white-space: nowrap;">
+                                <strong>{{ m.net >= 0 ? '+ ' : '− ' }}{{ formatFcfa(m.net < 0 ? -m.net : m.net) }}</strong>
+                              </td>
+                              <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(m.fees) }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
+
+                <!-- 5. Balance Pré-comptable Banque + Inventaire Chèques -->
+                <div class="fne-two-col">
+                  <div class="fne-analysis-block">
+                    <h5>⚖️ 4. Balance Pré-comptable Banque SYSCOHADA</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Compte</th>
+                            <th>Intitulé</th>
+                            <th style="text-align: right;">Débit</th>
+                            <th style="text-align: right;">Crédit</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (b of bankAnalysis.syscohada_balance.rows; track b.account) {
+                            <tr>
+                              <td><code>{{ b.account }}</code></td>
+                              <td style="font-size: 12.5px;">{{ b.label }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ b.debit ? formatFcfa(b.debit) : '—' }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ b.credit ? formatFcfa(b.credit) : '—' }}</td>
+                            </tr>
+                          }
+                          <tr style="background: #f0f9ff; font-weight: 700;">
+                            <td colspan="2">TOTAL ({{ bankAnalysis.syscohada_balance.balanced ? '✓ Équilibré' : '⚠️ Écart' }})</td>
+                            <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(bankAnalysis.syscohada_balance.total_debit) }}</td>
+                            <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(bankAnalysis.syscohada_balance.total_credit) }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div class="fne-analysis-block">
+                    <h5>🧾 5. Inventaire des Chèques ({{ bankAnalysis.cheques_inventory.length }})</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Date / N°</th>
+                            <th>Sens</th>
+                            <th style="text-align: right;">Montant</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (c of bankAnalysis.cheques_inventory.slice(0, 15); track c.cheque_number + c.date + $index) {
+                            <tr>
+                              <td>
+                                <strong>Chq {{ c.cheque_number }}</strong>
+                                <div class="muted" style="font-size: 11px;">{{ c.date || '—' }} · {{ c.description }}</div>
+                              </td>
+                              <td>
+                                @if (c.kind === 'impaye') {
+                                  <span class="tag urgent">Impayé</span>
+                                } @else if (c.kind === 'emis') {
+                                  <span class="tag">Émis</span>
+                                } @else {
+                                  <span class="status-badge green">Remis</span>
+                                }
+                              </td>
+                              <td style="text-align: right; white-space: nowrap;"><strong>{{ formatFcfa(c.amount) }}</strong></td>
+                            </tr>
+                          } @empty {
+                            <tr>
+                              <td colspan="3" class="muted" style="text-align: center; padding: 14px;">Aucun chèque détecté sur cette période.</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 6. Alertes d'Audit Bancaire -->
+                @if (bankAnalysis.alerts.length) {
+                  <div class="fne-analysis-block">
+                    <h5>⚠️ 6. Alertes d’Audit Bancaire &amp; Anomalies ({{ bankAnalysis.alerts.length }})</h5>
+                    <div class="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Alerte</th>
+                            <th>Date</th>
+                            <th style="text-align: right;">Montant</th>
+                            <th>Action recommandée</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          @for (a of bankAnalysis.alerts; track a.kind + a.date + $index) {
+                            <tr>
+                              <td>
+                                <span class="tag" [class.urgent]="a.severity === 'danger'">{{ a.title }}</span>
+                              </td>
+                              <td class="muted" style="white-space: nowrap;">{{ a.date || '—' }}</td>
+                              <td style="text-align: right; white-space: nowrap;">{{ a.amount ? formatFcfa(a.amount) : '—' }}</td>
+                              <td style="font-size: 12.5px;">{{ a.message }}</td>
+                            </tr>
+                          }
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                }
+              </div>
+            }
+          } @else {
 
           @if (selectedStatement.missing_pages?.length) {
             <div class="live-alert" style="margin-bottom: 12px; display: block;">
@@ -1102,6 +2606,7 @@
               <button type="button" class="btn small outline" [disabled]="busy || bankOpsPage >= bankOpsPageCount" (click)="openBankStatement(selectedStatement.id, bankOpsPage + 1)">Suivant →</button>
             </div>
           }
+          }
         </div>
       }
     </div>
@@ -1132,16 +2637,26 @@
           <span>Format à enregistrer</span>
           <select
             [value]="selectedExportFormat"
-            (change)="selectedExportFormat = $any($event.target).value"
+            (change)="onExportFormatChange($any($event.target).value)"
           >
             @if (saveFolderModal.kind === 'letter') {
               <option value="both">📑 Les deux — PDF (.pdf) + Word (.docx)</option>
               <option value="pdf">📕 PDF uniquement (.pdf)</option>
               <option value="docx">📝 Word uniquement (.docx)</option>
-            } @else {
-              <option value="both">⚙️ Les deux — Format Sage 100 (.txt) + Excel / CSV (.csv)</option>
+            } @else if (saveFolderModal.kind === 'fne') {
+              <option value="all">📦 Pack complet — Sage 100 (.txt) + Excel (.csv) + Rapport Analyse (.pdf)</option>
+              <option value="sage_and_report">⚙️ Sage 100 (.txt) + Rapport Analyse (.pdf)</option>
+              <option value="both">⚙️ Sage 100 (.txt) + Excel / CSV (.csv)</option>
               <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
               <option value="csv">📊 Excel / CSV uniquement (.csv)</option>
+              <option value="report_pdf">📑 Rapport d’Analyse Comptable &amp; Fiscale uniquement (.pdf)</option>
+            } @else {
+              <option value="all">📦 Pack complet — Sage 100 (.txt) + Excel (.csv) + Rapport Audit Bancaire (.pdf)</option>
+              <option value="sage_and_report">⚙️ Sage 100 (.txt) + Rapport Audit Bancaire (.pdf)</option>
+              <option value="both">⚙️ Sage 100 (.txt) + Excel / CSV (.csv)</option>
+              <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
+              <option value="csv">📊 Excel / CSV uniquement (.csv)</option>
+              <option value="report_pdf">📑 Rapport d’Audit Bancaire uniquement (.pdf)</option>
             }
           </select>
         </label>

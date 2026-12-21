@@ -14,6 +14,16 @@ export {
   parseFneUploadedFile,
   parseFneXmlBuffer,
 } from './fne-formats.parser';
+export {
+  buildFneAnalysisPdf,
+  computeFneBatchAnalysis,
+  FneBatchAnalysis,
+} from './accounting.analytics';
+export {
+  BankStatementAnalysis,
+  buildBankAnalysisPdf,
+  computeBankStatementAnalysis,
+} from './bank.analytics';
 
 export type FneLineItem = {
   ref: string;

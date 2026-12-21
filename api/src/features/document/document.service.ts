@@ -45,6 +45,7 @@ const ALLOWED_FOLDER_KINDS = new Set([
   'fne',
   'bank',
   'mission_letters',
+  'analyses',
   'history',
   'custom',
 ]);
@@ -211,7 +212,7 @@ export class DocumentService {
     const orderSql = flat
       ? `COALESCE(pf.name, f.name) ASC, CASE WHEN f.parent_id IS NULL THEN 0 ELSE 1 END ASC, f.name ASC`
       : parentIdRaw
-        ? `CASE f.folder_kind WHEN 'fne' THEN 1 WHEN 'bank' THEN 2 WHEN 'mission_letters' THEN 3 WHEN 'history' THEN 4 ELSE 5 END ASC, f.name ASC`
+        ? `CASE f.folder_kind WHEN 'fne' THEN 1 WHEN 'bank' THEN 2 WHEN 'mission_letters' THEN 3 WHEN 'analyses' THEN 4 WHEN 'history' THEN 5 ELSE 6 END ASC, f.name ASC`
         : `f.updated_at DESC, f.created_at DESC`;
 
     const itemsRes = await this.db.query(

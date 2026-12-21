@@ -27,6 +27,11 @@ const ACCOUNTING_DEFAULT_SUBFOLDERS: Array<{ name: string; folder_kind: string; 
     description: 'Lettres de mission Word / PDF et avenants signés',
   },
   {
+    name: 'Analyses',
+    folder_kind: 'analyses',
+    description: 'Rapports d’analyses financières, synthèses TVA DGI et balances SYSCOHADA',
+  },
+  {
     name: 'Historique des modifications',
     folder_kind: 'history',
     description: 'Journal automatique de toutes les actions et modifications sur ce client',
@@ -180,6 +185,8 @@ export class DocumentsComponent implements OnInit {
         return '🏦';
       case 'mission_letters':
         return '📑';
+      case 'analyses':
+        return '📊';
       case 'history':
         return '🕒';
       default:
@@ -196,6 +203,7 @@ export class DocumentsComponent implements OnInit {
 
   fileIcon(filename: string, source?: string): string {
     if (source === 'fne_sage' || source === 'bank_sage') return '⚙️';
+    if (source === 'fne_report' || source === 'bank_report') return '📊';
     if (source === 'letter_pdf' || source === 'letter_docx') return '📑';
     const lower = String(filename || '').toLowerCase();
     if (lower.endsWith('.pdf')) return '📄';
@@ -212,10 +220,14 @@ export class DocumentsComponent implements OnInit {
         return 'FNE · Sage';
       case 'fne_csv':
         return 'FNE · CSV';
+      case 'fne_report':
+        return 'FNE · Analyse PDF';
       case 'bank_sage':
         return 'Banque · Sage';
       case 'bank_csv':
         return 'Banque · CSV';
+      case 'bank_report':
+        return 'Banque · Audit PDF';
       case 'letter_pdf':
         return 'Lettre · PDF';
       case 'letter_docx':

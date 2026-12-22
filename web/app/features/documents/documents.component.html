@@ -8,17 +8,53 @@
   @if (notice) {
     <p class="live-message" role="status">{{ notice }}</p>
   }
+  @if (lastWarnings.length) {
+    <div class="deposit-warnings-box" style="margin-bottom: 12px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+        <strong>⚠️ {{ lastWarnings.length }} fichier(s) ignoré(s) ou en erreur (détail pour résolution) :</strong>
+        <button type="button" class="icon-button" (click)="lastWarnings = []">×</button>
+      </div>
+      <ul>
+        @for (w of lastWarnings.slice(0, 20); track w.filename + w.reason) {
+          <li><strong>{{ w.filename }}</strong> — {{ w.reason }}</li>
+        }
+        @if (lastWarnings.length > 20) {
+          <li class="muted">… et {{ lastWarnings.length - 20 }} autre(s) fichier(s).</li>
+        }
+      </ul>
+    </div>
+  }
 
   <!-- =====================================================================
        VUE 1 : LISTE DES DOSSIERS (CLIENTS POUR CABINETS / DOSSIERS STANDARDS)
        ===================================================================== -->
   @if (!activeFolder) {
     <div class="website-form-card">
-      <div class="panel-heading" style="margin-bottom: 10px;">
-        <h3 style="margin: 0;">
-          {{ vm.isAccountingOrg ? '🗂️ Dossiers Clients' : '🗂️ Dossiers & Documents' }} ({{ foldersTotal }})
-        </h3>
-        @if (vm.role !== 'requester') {
+      <div class="panel-heading" style="margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <h3 style="margin: 0;">
+            {{ vm.isAccountingOrg ? '🗂️ Dossiers Clients' : '🗂️ Dossiers & Documents' }} ({{ foldersTotal }})
+          </h3>
+          <div class="fne-subtabs" style="margin: 0;">
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="rootViewMode === 'folders'"
+              (click)="switchRootView('folders')"
+            >
+              🗂️ Dossiers
+            </button>
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="rootViewMode === 'search'"
+              (click)="switchRootView('search')"
+            >
+              🔎 Recherche globale
+            </button>
+          </div>
+        </div>
+        @if (vm.role !== 'requester' && rootViewMode === 'folders') {
           <button type="button" class="btn small dark" (click)="openNewFolderForm()">
             @if (showFolderForm) {
               Fermer
@@ -30,6 +66,236 @@
           </button>
         }
       </div>
+
+      @if (rootViewMode === 'search') {
+        <div class="letters-toolbar" style="margin-top: 4px; gap: 8px; flex-wrap: wrap;">
+          <div class="letters-search-wrap" style="flex: 1; min-width: 240px;">
+            <input
+              type="search"
+              class="letters-search-input"
+              [value]="globalSearchQuery"
+              (input)="onGlobalSearchInput($any($event.target).value)"
+              placeholder="🔍 Rechercher un document, un client, un NCC ou une note dans tous les dossiers…"
+            />
+          </div>
+          <select
+            class="admin-table-select"
+            style="width: auto; min-width: 145px;"
+            [value]="globalSearchPeriod"
+            (change)="globalSearchPeriod = $any($event.target).value; runGlobalSearch(1)"
+          >
+            <option value="">📅 Toutes périodes</option>
+            @for (p of globalAvailablePeriods; track p) {
+              <option [value]="p">{{ p }}</option>
+            }
+          </select>
+          <select
+            class="admin-table-select"
+            style="width: auto; min-width: 155px;"
+            [value]="globalSearchReview"
+            (change)="globalSearchReview = $any($event.target).value; runGlobalSearch(1)"
+          >
+            <option value="">📋 Tous statuts</option>
+            <option value="pending">⏳ À vérifier</option>
+            <option value="validated">✅ Validé</option>
+            <option value="incomplete">⚠️ Incomplet</option>
+          </select>
+          <span class="muted" style="font-size: 12.5px;">{{ globalSearchTotal }} résultat(s)</span>
+        </div>
+
+        @if (selectedGlobalFileIds.size > 0) {
+          <div class="kora-bulk-bar">
+            <span><strong>{{ selectedGlobalFileIds.size }}</strong> document(s) sélectionné(s)</span>
+            <div style="display: flex; gap: 8px; align-items: center;">
+              <button
+                type="button"
+                class="btn small outline"
+                (click)="selectedGlobalFileIds.clear()"
+              >
+                Annuler la sélection
+              </button>
+              <button
+                type="button"
+                class="admin-btn-action danger"
+                [disabled]="bulkDeleting"
+                (click)="bulkDeleteSelectedFiles('global')"
+              >
+                {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedGlobalFileIds.size + ')' }}
+              </button>
+            </div>
+          </div>
+        }
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 36px; text-align: center;">
+                  <input
+                    type="checkbox"
+                    class="kora-row-check"
+                    title="Tout sélectionner"
+                    [disabled]="!editableGlobalSearchItems.length"
+                    [checked]="areAllSelected(selectedGlobalFileIds, editableGlobalSearchItems)"
+                    (change)="toggleAllSelection(selectedGlobalFileIds, editableGlobalSearchItems, $any($event.target).checked)"
+                  />
+                </th>
+                <th>Document</th>
+                <th>Emplacement</th>
+                <th>Période</th>
+                <th>Statut</th>
+                <th>Source / Date</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of globalSearchItems; track item.id) {
+                <tr [class.row-selected]="selectedGlobalFileIds.has(item.id)">
+                  <td style="text-align: center;" (click)="$event.stopPropagation()">
+                    @if (item.folder_permission !== 'view') {
+                      <input
+                        type="checkbox"
+                        class="kora-row-check"
+                        [checked]="selectedGlobalFileIds.has(item.id)"
+                        (change)="toggleSelection(selectedGlobalFileIds, item.id, $event)"
+                      />
+                    }
+                  </td>
+                  <td>
+                    <strong>{{ fileIcon(item.filename, item.source) }} {{ item.filename }}</strong>
+                    <div class="muted" style="font-size: 11.5px;">
+                      {{ formatSize(item.size_bytes) }} · {{ item.uploaded_by_name }}
+                      @if (item.notes) { · {{ item.notes }} }
+                    </div>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      class="breadcrumb-btn"
+                      style="font-size: 12.5px;"
+                      (click)="openFolder({ id: item.folder_id }, 1)"
+                    >
+                      📂 {{ item.folder_path }}
+                    </button>
+                  </td>
+                  <td style="white-space: nowrap;">
+                    @if (item.period_label) {
+                      <span class="tag">{{ item.period_label }}</span>
+                    } @else {
+                      <span class="muted">—</span>
+                    }
+                  </td>
+                  <td style="white-space: nowrap;">
+                    <select
+                      class="letter-status-select"
+                      [class.signed]="item.review_status === 'validated'"
+                      [class.sent]="item.review_status === 'incomplete'"
+                      [class.draft]="item.review_status !== 'validated' && item.review_status !== 'incomplete'"
+                      [value]="item.review_status || 'pending'"
+                      [disabled]="item.folder_permission === 'view'"
+                      (change)="updateFileReview(item, $any($event.target).value)"
+                    >
+                      <option value="pending">⏳ À vérifier</option>
+                      <option value="validated">✅ Validé</option>
+                      <option value="incomplete">⚠️ Incomplet</option>
+                    </select>
+                  </td>
+                  <td class="muted" style="font-size: 12px; white-space: nowrap;">
+                    <span class="tag" style="margin-right: 4px;">{{ sourceBadge(item.source) }}</span>
+                    <div>{{ item.created_at | date: 'dd/MM/yyyy HH:mm' }}</div>
+                  </td>
+                  <td style="text-align: right; white-space: nowrap;">
+                    <div class="kora-row-actions">
+                      @if (canPreviewFile(item)) {
+                        <button type="button" class="admin-btn-action" (click)="openPreviewModal(item)">
+                          👁️ Aperçu
+                        </button>
+                      }
+                      <button
+                        type="button"
+                        class="kora-menu-trigger"
+                        [class.open]="openActionMenuKey === 'gfile:' + item.id"
+                        (click)="toggleActionMenu('gfile:' + item.id, $event, 230)"
+                      >
+                        Actions <span class="kora-menu-caret">▾</span>
+                      </button>
+                    </div>
+                    @if (openActionMenuKey === 'gfile:' + item.id) {
+                      <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                      <div
+                        class="kora-action-dropdown"
+                        [style.top.px]="actionMenuPos.top"
+                        [style.bottom.px]="actionMenuPos.bottom"
+                        [style.right.px]="actionMenuPos.right"
+                        (click)="$event.stopPropagation()"
+                      >
+                        @if (canPreviewFile(item)) {
+                          <button type="button" class="kora-dropdown-item" (click)="closeActionMenu(); openPreviewModal(item)">
+                            <span>👁️</span> Aperçu rapide
+                          </button>
+                        }
+                        <button type="button" class="kora-dropdown-item primary" (click)="closeActionMenu(); downloadFile(item)">
+                          <span>📥</span> Télécharger
+                        </button>
+                        <button type="button" class="kora-dropdown-item" (click)="closeActionMenu(); openFolder({ id: item.folder_id }, 1)">
+                          <span>📂</span> Ouvrir le dossier
+                        </button>
+                        @if (canSendToFne(item)) {
+                          <div class="kora-dropdown-divider"></div>
+                          <button type="button" class="kora-dropdown-item primary" (click)="closeActionMenu(); processFileInCabinet(item, 'fne')">
+                            <span>⚡</span> Traiter en FNE (Cabinet)
+                          </button>
+                        }
+                        @if (canSendToBank(item)) {
+                          <button type="button" class="kora-dropdown-item primary" (click)="closeActionMenu(); processFileInCabinet(item, 'bank')">
+                            <span>🏦</span> Traiter en Relevé Bancaire
+                          </button>
+                        }
+                        @if (item.folder_permission !== 'view') {
+                          <div class="kora-dropdown-divider"></div>
+                          <button type="button" class="kora-dropdown-item danger" (click)="closeActionMenu(); deleteFile(item)">
+                            <span>🗑️</span> Supprimer
+                          </button>
+                        }
+                      </div>
+                    }
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="7" class="muted" style="text-align: center; padding: 24px;">
+                    {{ globalSearchLoading ? 'Recherche en cours…' : 'Aucun document ne correspond à votre recherche.' }}
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        @if (globalSearchTotal > globalSearchPageSize) {
+          <div class="pagination-bar">
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="globalSearchPage <= 1 || globalSearchLoading"
+              (click)="runGlobalSearch(globalSearchPage - 1)"
+            >
+              ← Précédent
+            </button>
+            <span class="pagination-info">Page {{ globalSearchPage }} / {{ globalSearchPageCount }} · {{ globalSearchTotal }} document(s)</span>
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="globalSearchPage >= globalSearchPageCount || globalSearchLoading"
+              (click)="runGlobalSearch(globalSearchPage + 1)"
+            >
+              Suivant →
+            </button>
+          </div>
+        }
+      }
+
+      @if (rootViewMode === 'folders') {
 
       @if (showFolderForm) {
         <form class="new-post-form" (submit)="saveFolder($event)" style="margin-bottom: 14px;">
@@ -190,10 +456,41 @@
         </div>
       </div>
 
+      @if (vm.canManage && selectedFolderIds.size > 0) {
+        <div class="kora-bulk-bar">
+          <span><strong>{{ selectedFolderIds.size }}</strong> dossier(s) sélectionné(s)</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="btn small outline" (click)="selectedFolderIds.clear()">
+              Annuler la sélection
+            </button>
+            <button
+              type="button"
+              class="admin-btn-action danger"
+              [disabled]="bulkDeleting"
+              (click)="bulkDeleteSelectedFolders('root')"
+            >
+              {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedFolderIds.size + ')' }}
+            </button>
+          </div>
+        </div>
+      }
+
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
+              @if (vm.canManage) {
+                <th style="width: 36px; text-align: center;">
+                  <input
+                    type="checkbox"
+                    class="kora-row-check"
+                    title="Tout sélectionner"
+                    [disabled]="!folders.length"
+                    [checked]="areAllSelected(selectedFolderIds, folders)"
+                    (change)="toggleAllSelection(selectedFolderIds, folders, $any($event.target).checked)"
+                  />
+                </th>
+              }
               <th>{{ vm.isAccountingOrg ? 'Client / Dossier' : 'Dossier' }}</th>
               <th>Accès</th>
               <th>Contenu</th>
@@ -204,7 +501,21 @@
           </thead>
           <tbody>
             @for (f of folders; track f.id) {
-              <tr style="cursor: pointer;" (click)="openFolder(f, 1)">
+              <tr
+                style="cursor: pointer;"
+                [class.row-selected]="selectedFolderIds.has(f.id)"
+                (click)="openFolder(f, 1)"
+              >
+                @if (vm.canManage) {
+                  <td style="text-align: center;" (click)="$event.stopPropagation()">
+                    <input
+                      type="checkbox"
+                      class="kora-row-check"
+                      [checked]="selectedFolderIds.has(f.id)"
+                      (change)="toggleSelection(selectedFolderIds, f.id, $event)"
+                    />
+                  </td>
+                }
                 <td>
                   <strong>{{ folderIcon(f.folder_kind) }} {{ f.name }}</strong>
                   @if (f.client_name && f.client_name !== f.name) {
@@ -236,42 +547,58 @@
                   {{ f.updated_at | date: 'dd/MM/yyyy HH:mm' }}
                 </td>
                 <td style="text-align: right; white-space: nowrap;" (click)="$event.stopPropagation()">
-                  <button type="button" class="admin-btn-action primary" (click)="openFolder(f, 1)">
-                    📂 Ouvrir
-                  </button>
-                  @if (f.my_permission === 'manage') {
-                    <button
-                      type="button"
-                      class="admin-btn-action"
-                      title="Gérer les accès utilisateurs"
-                      (click)="openAccessModal(f)"
-                    >
-                      🔐 Accès
+                  <div class="kora-row-actions">
+                    <button type="button" class="admin-btn-action primary" (click)="openFolder(f, 1)">
+                      📂 Ouvrir
                     </button>
                     <button
                       type="button"
-                      class="admin-btn-action"
-                      title="Modifier le dossier"
-                      (click)="startEditFolder(f)"
+                      class="kora-menu-trigger"
+                      [class.open]="openActionMenuKey === 'folder:' + f.id"
+                      (click)="toggleActionMenu('folder:' + f.id, $event, 230)"
                     >
-                      ✏️
+                      Actions <span class="kora-menu-caret">▾</span>
                     </button>
-                  }
-                  @if (vm.canManage) {
-                    <button
-                      type="button"
-                      class="admin-btn-action danger"
-                      title="Supprimer le dossier"
-                      (click)="deleteFolder(f)"
+                  </div>
+                  @if (openActionMenuKey === 'folder:' + f.id) {
+                    <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                    <div
+                      class="kora-action-dropdown"
+                      [style.top.px]="actionMenuPos.top"
+                      [style.bottom.px]="actionMenuPos.bottom"
+                      [style.right.px]="actionMenuPos.right"
+                      (click)="$event.stopPropagation()"
                     >
-                      🗑️
-                    </button>
+                      @if (f.my_permission === 'edit' || f.my_permission === 'manage') {
+                        <button type="button" class="kora-dropdown-item primary" (click)="closeActionMenu(); openDepositModal(f)">
+                          <span>🔗</span> Lien de dépôt client
+                        </button>
+                      }
+                      <button type="button" class="kora-dropdown-item" (click)="closeActionMenu(); downloadFolderZip(f)">
+                        <span>📦</span> Télécharger en ZIP
+                      </button>
+                      @if (f.my_permission === 'manage') {
+                        <div class="kora-dropdown-divider"></div>
+                        <button type="button" class="kora-dropdown-item" (click)="closeActionMenu(); openAccessModal(f)">
+                          <span>🔐</span> Gérer les accès
+                        </button>
+                        <button type="button" class="kora-dropdown-item" (click)="closeActionMenu(); startEditFolder(f)">
+                          <span>✏️</span> Modifier le dossier
+                        </button>
+                      }
+                      @if (vm.canManage) {
+                        <div class="kora-dropdown-divider"></div>
+                        <button type="button" class="kora-dropdown-item danger" (click)="closeActionMenu(); deleteFolder(f)">
+                          <span>🗑️</span> Supprimer le dossier
+                        </button>
+                      }
+                    </div>
                   }
                 </td>
               </tr>
             } @empty {
               <tr>
-                <td colspan="6" class="muted" style="text-align: center; padding: 24px;">
+                <td [attr.colspan]="vm.canManage ? 7 : 6" class="muted" style="text-align: center; padding: 24px;">
                   @if (vm.isAccountingOrg) {
                     Aucun dossier client pour l’instant. Cliquez sur <strong>« + Nouveau dossier client »</strong> pour créer un client avec ses sous-dossiers FNE, Relevés Bancaires, Lettres de mission et Historique.
                   } @else {
@@ -304,6 +631,7 @@
             Suivant →
           </button>
         </div>
+      }
       }
     </div>
   }
@@ -350,6 +678,48 @@
           }
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          @if (canBatchProcessActiveFolderFne) {
+            <button
+              type="button"
+              class="btn small dark"
+              [disabled]="processingFolderFne || uploadingFiles"
+              title="Extraire et consolider tous les PDF, ZIP, Excel et CSV de ce dossier (ou de la période filtrée) dans un seul lot FNE"
+              (click)="processFolderInCabinetFne()"
+            >
+              @if (processingFolderFne) {
+                <span class="kora-spinner-sm"></span> Traitement FNE en cours…
+              } @else if (filePeriodFilter) {
+                ⚡ Traiter {{ filePeriodFilter }} en lot FNE
+              } @else {
+                ⚡ Traiter tout en 1 lot FNE
+              }
+            </button>
+          }
+          @if (canEditActiveFolder && !isHistorySubfolder) {
+            <button
+              type="button"
+              class="btn small outline"
+              title="Créer un lien sécurisé pour que le client dépose ses pièces directement ici"
+              (click)="openDepositModal(activeFolder)"
+            >
+              🔗 Lien dépôt client
+            </button>
+          }
+          @if (!isHistorySubfolder) {
+            <button
+              type="button"
+              class="btn small outline"
+              [disabled]="exportingZip"
+              title="Télécharger tous les fichiers de ce dossier en archive ZIP"
+              (click)="downloadFolderZip(activeFolder)"
+            >
+              @if (exportingZip) {
+                <span class="kora-spinner kora-spinner-xs"></span> ZIP…
+              } @else {
+                📦 Exporter ZIP
+              }
+            </button>
+          }
           @if (!activeFolder.parent_id && canEditActiveFolder && (vm.isAccountingOrg || activeSubfolders.length > 0)) {
             <button
               type="button"
@@ -407,13 +777,44 @@
       <!-- Grille des sous-dossiers du client -->
       @if (!activeFolder.parent_id && activeSubfolders.length > 0) {
         <div class="subfolder-section">
-          <div class="subfolder-section-title">
-            📂 Sous-dossiers ({{ activeSubfolders.length }})
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+            <div class="subfolder-section-title" style="margin: 0;">
+              📂 Sous-dossiers ({{ activeSubfolders.length }})
+            </div>
+            @if (vm.canManage && selectedSubfolderIds.size > 0) {
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <button type="button" class="btn small outline" (click)="selectedSubfolderIds.clear()">
+                  Désélectionner
+                </button>
+                <button
+                  type="button"
+                  class="admin-btn-action danger"
+                  [disabled]="bulkDeleting"
+                  (click)="bulkDeleteSelectedFolders('sub')"
+                >
+                  {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer ' + selectedSubfolderIds.size + ' sous-dossier(s)' }}
+                </button>
+              </div>
+            }
           </div>
           <div class="subfolder-cards-grid">
             @for (sub of activeSubfolders; track sub.id) {
-              <div class="subfolder-card" (click)="openFolder(sub, 1)">
+              <div
+                class="subfolder-card"
+                [class.row-selected]="selectedSubfolderIds.has(sub.id)"
+                (click)="openFolder(sub, 1)"
+              >
                 <div class="subfolder-card-top">
+                  @if (vm.canManage) {
+                    <input
+                      type="checkbox"
+                      class="kora-row-check"
+                      title="Sélectionner ce sous-dossier"
+                      [checked]="selectedSubfolderIds.has(sub.id)"
+                      (click)="$event.stopPropagation()"
+                      (change)="toggleSelection(selectedSubfolderIds, sub.id, $event)"
+                    />
+                  }
                   <span class="subfolder-card-icon">{{ folderIcon(sub.folder_kind) }}</span>
                   <div class="subfolder-card-info">
                     <strong>{{ sub.name }}</strong>
@@ -554,15 +955,22 @@
             <div style="display: flex; align-items: center; gap: 10px;">
               @if (uploadingFiles) {
                 <span class="kora-spinner"></span>
-                <strong>Envoi des documents en cours…</strong>
+                <strong>Envoi en cours — {{ uploadProgressPercent }} % (paquet {{ uploadChunkIndex }}/{{ uploadChunksTotal }} · {{ uploadProcessed }}/{{ uploadTotal }})…</strong>
               } @else {
-                <span>📎 <strong>Glissez-déposez des documents ici</strong> (PDF, Word, Excel, CSV, Sage .txt, images · max 15 Mo)</span>
+                <span>📎 <strong>Glissez-déposez vos documents ici</strong> (illimité par paquets · ZIP jusqu’à 100 Mo · PDF, Excel, CSV, Sage .txt, images)</span>
               }
             </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <input
+                type="month"
+                style="width: 145px; padding: 6px 8px; font-size: 12.5px;"
+                title="Période / Mois comptable"
+                [value]="uploadPeriod"
+                (input)="uploadPeriod = $any($event.target).value"
+              />
               <input
                 type="text"
-                style="width: 220px; padding: 6px 10px; font-size: 12.5px;"
+                style="width: 200px; padding: 6px 10px; font-size: 12.5px;"
                 [value]="uploadNotes"
                 (input)="uploadNotes = $any($event.target).value"
                 placeholder="Note / commentaire (optionnel)"
@@ -582,8 +990,8 @@
         </div>
       }
 
-      <div class="letters-toolbar" style="margin-top: 0;">
-        <div class="letters-search-wrap">
+      <div class="letters-toolbar" style="margin-top: 0; gap: 8px; flex-wrap: wrap;">
+        <div class="letters-search-wrap" style="flex: 1; min-width: 220px;">
           <input
             type="search"
             class="letters-search-input"
@@ -592,61 +1000,208 @@
             placeholder="🔍 Filtrer les documents de ce dossier…"
           />
         </div>
+        <select
+          class="admin-table-select"
+          style="width: auto; min-width: 140px;"
+          [value]="filePeriodFilter"
+          (change)="filePeriodFilter = $any($event.target).value; openFolder(activeFolder, 1)"
+        >
+          <option value="">📅 Toutes périodes</option>
+          @for (p of availablePeriods; track p) {
+            <option [value]="p">{{ p }}</option>
+          }
+        </select>
+        <select
+          class="admin-table-select"
+          style="width: auto; min-width: 145px;"
+          [value]="fileReviewFilter"
+          (change)="fileReviewFilter = $any($event.target).value; openFolder(activeFolder, 1)"
+        >
+          <option value="">📋 Tous statuts</option>
+          <option value="pending">⏳ À vérifier</option>
+          <option value="validated">✅ Validé</option>
+          <option value="incomplete">⚠️ Incomplet</option>
+        </select>
         <span class="muted" style="font-size: 12.5px;">{{ filesTotal }} document(s)</span>
       </div>
+
+      @if (canEditActiveFolder && selectedFileIds.size > 0) {
+        <div class="kora-bulk-bar">
+          <span><strong>{{ selectedFileIds.size }}</strong> document(s) sélectionné(s)</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="btn small outline" (click)="selectedFileIds.clear()">
+              Annuler la sélection
+            </button>
+            <button
+              type="button"
+              class="admin-btn-action danger"
+              [disabled]="bulkDeleting"
+              (click)="bulkDeleteSelectedFiles('folder')"
+            >
+              {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedFileIds.size + ')' }}
+            </button>
+          </div>
+        </div>
+      }
 
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
+              @if (canEditActiveFolder) {
+                <th style="width: 36px; text-align: center;">
+                  <input
+                    type="checkbox"
+                    class="kora-row-check"
+                    title="Tout sélectionner"
+                    [disabled]="!files.length"
+                    [checked]="areAllSelected(selectedFileIds, files)"
+                    (change)="toggleAllSelection(selectedFileIds, files, $any($event.target).checked)"
+                  />
+                </th>
+              }
               <th>Document</th>
-              <th>Source</th>
-              <th>Taille</th>
-              <th>Ajouté par</th>
+              <th>Période</th>
+              <th>Statut</th>
+              <th>Source / Ajouté par</th>
               <th>Date</th>
               <th style="text-align: right;">Actions</th>
             </tr>
           </thead>
           <tbody>
             @for (file of files; track file.id) {
-              <tr>
+              <tr [class.row-selected]="selectedFileIds.has(file.id)">
+                @if (canEditActiveFolder) {
+                  <td style="text-align: center;" (click)="$event.stopPropagation()">
+                    <input
+                      type="checkbox"
+                      class="kora-row-check"
+                      [checked]="selectedFileIds.has(file.id)"
+                      (change)="toggleSelection(selectedFileIds, file.id, $event)"
+                    />
+                  </td>
+                }
                 <td>
                   <strong>{{ fileIcon(file.filename, file.source) }} {{ file.filename }}</strong>
-                  @if (file.notes) {
-                    <div class="muted" style="font-size: 11.5px; margin-top: 2px;">{{ file.notes }}</div>
+                  <div class="muted" style="font-size: 11.5px; margin-top: 2px;">
+                    {{ formatSize(file.size_bytes) }}
+                    @if (file.notes) { · {{ file.notes }} }
+                  </div>
+                </td>
+                <td style="white-space: nowrap;">
+                  @if (canEditActiveFolder) {
+                    <input
+                      type="month"
+                      class="doc-period-input"
+                      [value]="file.period_label || ''"
+                      (change)="updateFilePeriod(file, $any($event.target).value)"
+                    />
+                  } @else {
+                    <span class="tag">{{ file.period_label || '—' }}</span>
                   }
                 </td>
-                <td>
-                  <span class="tag">{{ sourceBadge(file.source) }}</span>
+                <td style="white-space: nowrap;">
+                  <select
+                    class="letter-status-select"
+                    [class.signed]="file.review_status === 'validated'"
+                    [class.sent]="file.review_status === 'incomplete'"
+                    [class.draft]="file.review_status !== 'validated' && file.review_status !== 'incomplete'"
+                    [value]="file.review_status || 'pending'"
+                    [disabled]="!canEditActiveFolder"
+                    title="Statut de révision de la pièce"
+                    (change)="updateFileReview(file, $any($event.target).value)"
+                  >
+                    <option value="pending">⏳ À vérifier</option>
+                    <option value="validated">✅ Validé</option>
+                    <option value="incomplete">⚠️ Incomplet</option>
+                  </select>
                 </td>
-                <td class="muted">{{ formatSize(file.size_bytes) }}</td>
-                <td class="muted" style="font-size: 12.5px;">{{ file.uploaded_by_name || '—' }}</td>
-                <td class="muted" style="font-size: 12.5px;">
+                <td>
+                  <span class="tag" [class.portal-tag]="file.source === 'client_portal'">
+                    {{ sourceBadge(file.source) }}
+                  </span>
+                  <div class="muted" style="font-size: 11.5px; margin-top: 2px;">
+                    {{ file.uploaded_by_name || '—' }}
+                  </div>
+                </td>
+                <td class="muted" style="font-size: 12.5px; white-space: nowrap;">
                   {{ file.created_at | date: 'dd/MM/yyyy HH:mm' }}
                 </td>
                 <td style="text-align: right; white-space: nowrap;">
-                  <button
-                    type="button"
-                    class="admin-btn-action primary"
-                    (click)="downloadFile(file)"
-                  >
-                    📥 Télécharger
-                  </button>
-                  @if (canEditActiveFolder) {
+                  <div class="kora-row-actions">
+                    @if (canPreviewFile(file)) {
+                      <button
+                        type="button"
+                        class="admin-btn-action"
+                        title="Aperçu direct sans télécharger"
+                        (click)="openPreviewModal(file)"
+                      >
+                        👁️ Aperçu
+                      </button>
+                    }
                     <button
                       type="button"
-                      class="admin-btn-action danger"
-                      title="Supprimer ce document"
-                      (click)="deleteFile(file)"
+                      class="kora-menu-trigger"
+                      [class.open]="openActionMenuKey === 'file:' + file.id"
+                      (click)="toggleActionMenu('file:' + file.id, $event, 240)"
                     >
-                      🗑️
+                      @if (processingCabinetDocId === file.id) {
+                        <span class="kora-spinner kora-spinner-xs"></span>
+                      }
+                      Actions <span class="kora-menu-caret">▾</span>
                     </button>
+                  </div>
+                  @if (openActionMenuKey === 'file:' + file.id) {
+                    <div class="kora-dropdown-backdrop" (click)="closeActionMenu($event)"></div>
+                    <div
+                      class="kora-action-dropdown"
+                      [style.top.px]="actionMenuPos.top"
+                      [style.bottom.px]="actionMenuPos.bottom"
+                      [style.right.px]="actionMenuPos.right"
+                      (click)="$event.stopPropagation()"
+                    >
+                      @if (canPreviewFile(file)) {
+                        <button type="button" class="kora-dropdown-item" (click)="closeActionMenu(); openPreviewModal(file)">
+                          <span>👁️</span> Aperçu rapide
+                        </button>
+                      }
+                      <button type="button" class="kora-dropdown-item primary" (click)="closeActionMenu(); downloadFile(file)">
+                        <span>📥</span> Télécharger
+                      </button>
+                      @if (canSendToFne(file)) {
+                        <div class="kora-dropdown-divider"></div>
+                        <button
+                          type="button"
+                          class="kora-dropdown-item primary"
+                          [disabled]="processingCabinetDocId === file.id"
+                          (click)="closeActionMenu(); processFileInCabinet(file, 'fne')"
+                        >
+                          <span>⚡</span> Traiter en FNE (Cabinet)
+                        </button>
+                      }
+                      @if (canSendToBank(file)) {
+                        <button
+                          type="button"
+                          class="kora-dropdown-item primary"
+                          [disabled]="processingCabinetDocId === file.id"
+                          (click)="closeActionMenu(); processFileInCabinet(file, 'bank')"
+                        >
+                          <span>🏦</span> Traiter en Relevé Bancaire
+                        </button>
+                      }
+                      @if (canEditActiveFolder) {
+                        <div class="kora-dropdown-divider"></div>
+                        <button type="button" class="kora-dropdown-item danger" (click)="closeActionMenu(); deleteFile(file)">
+                          <span>🗑️</span> Supprimer
+                        </button>
+                      }
+                    </div>
                   }
                 </td>
               </tr>
             } @empty {
               <tr>
-                <td colspan="6" class="muted" style="text-align: center; padding: 22px;">
+                <td [attr.colspan]="canEditActiveFolder ? 7 : 6" class="muted" style="text-align: center; padding: 22px;">
                   @if (isClientRootFolder) {
                     Ouvrez un sous-dossier ci-dessus (FNE, Relevés Bancaires, Lettres de mission…) ou déposez des pièces générales directement ici.
                   } @else if (isHistorySubfolder) {
@@ -682,6 +1237,179 @@
           </button>
         </div>
       }
+    </div>
+  }
+
+  <!-- =====================================================================
+       MODALE : APERÇU INTÉGRÉ (PDF / IMAGE / TEXTE)
+       ===================================================================== -->
+  @if (previewFileItem) {
+    <div class="overlay" (click)="closePreviewModal()">
+      <div class="modal doc-preview-modal" (click)="$event.stopPropagation()">
+        <div class="panel-heading" style="margin-bottom: 10px; gap: 10px;">
+          <div style="min-width: 0;">
+            <h3 style="margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+              👁️ {{ previewFileItem.filename }}
+            </h3>
+            <small class="muted">
+              {{ formatSize(previewFileItem.size_bytes) }}
+              @if (previewFileItem.period_label) { · Période {{ previewFileItem.period_label }} }
+            </small>
+          </div>
+          <div style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
+            <button type="button" class="btn small dark" (click)="downloadFile(previewFileItem)">
+              📥 Télécharger
+            </button>
+            <button type="button" class="icon-button" (click)="closePreviewModal()">×</button>
+          </div>
+        </div>
+
+        <div class="doc-preview-body">
+          @if (previewLoading) {
+            <div style="text-align: center; padding: 60px 12px;">
+              <span class="kora-spinner"></span>
+              <p class="muted" style="margin-top: 10px;">Chargement de l’aperçu…</p>
+            </div>
+          } @else if (previewKind === 'pdf' && previewSafeUrl) {
+            <iframe [src]="previewSafeUrl" class="doc-preview-iframe" title="Aperçu PDF"></iframe>
+          } @else if (previewKind === 'image' && previewSafeUrl) {
+            <img [src]="previewSafeUrl" [alt]="previewFileItem.filename" class="doc-preview-image" />
+          } @else if (previewKind === 'text') {
+            <pre class="doc-preview-text">{{ previewTextContent }}</pre>
+          } @else {
+            <div style="text-align: center; padding: 40px 12px;" class="muted">
+              Aperçu non disponible pour ce format. Utilisez le bouton « Télécharger ».
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- =====================================================================
+       MODALE : LIENS DE DÉPÔT CLIENT SÉCURISÉS (PORTAIL PUBLIC)
+       ===================================================================== -->
+  @if (depositModalFolder) {
+    <div class="overlay" (click)="closeDepositModal()">
+      <div class="modal" style="max-width: 660px;" (click)="$event.stopPropagation()">
+        <div class="panel-heading" style="margin-bottom: 8px;">
+          <div>
+            <h3 style="margin: 0;">🔗 Lien de dépôt client : {{ depositModalFolder.name }}</h3>
+            <p class="muted" style="margin: 3px 0 0; font-size: 12.5px;">
+              Envoyez un lien sécurisé à votre client (WhatsApp / Email) : il dépose ses PDF ou ZIP sans compte KoraDesk et ils arrivent directement dans ce dossier.
+            </p>
+          </div>
+          <button type="button" class="icon-button" (click)="closeDepositModal()">×</button>
+        </div>
+
+        <form class="new-post-form" (submit)="createDepositLink($event)" style="margin: 12px 0; padding: 12px; background: #f8fafc; border-radius: 10px; border: 1px solid #e2e8f0;">
+          <div class="form-grid" style="gap: 10px;">
+            <label class="full-width" style="margin: 0;">
+              <span>Titre affiché au client</span>
+              <input
+                [value]="depositTitle"
+                (input)="depositTitle = $any($event.target).value"
+                placeholder="Ex: Dépôt factures FNE & relevés — Janvier 2026"
+              />
+            </label>
+            <label style="margin: 0;">
+              <span>Période par défaut</span>
+              <input
+                type="month"
+                [value]="depositPeriod"
+                (input)="depositPeriod = $any($event.target).value"
+              />
+            </label>
+            <label style="margin: 0;">
+              <span>Expiration du lien</span>
+              <select
+                [value]="depositExpiresDays"
+                (change)="depositExpiresDays = +$any($event.target).value"
+              >
+                <option value="7">7 jours</option>
+                <option value="30">30 jours</option>
+                <option value="90">90 jours</option>
+                <option value="0">Sans expiration</option>
+              </select>
+            </label>
+            <label style="margin: 0;">
+              <span>Code PIN optionnel (recommandé)</span>
+              <input
+                type="text"
+                [value]="depositPin"
+                (input)="depositPin = $any($event.target).value"
+                placeholder="Ex: 2026 (laisser vide = libre)"
+              />
+            </label>
+            <label style="margin: 0;">
+              <span>Consigne au client (optionnel)</span>
+              <input
+                [value]="depositInstructions"
+                (input)="depositInstructions = $any($event.target).value"
+                placeholder="Ex: Merci de joindre les FNE + relevé BACI"
+              />
+            </label>
+          </div>
+          <div class="form-actions" style="margin-top: 10px;">
+            <button type="submit" class="btn small dark" [disabled]="creatingDepositLink">
+              {{ creatingDepositLink ? 'Création…' : '🔗 Générer un lien de dépôt' }}
+            </button>
+          </div>
+        </form>
+
+        <div style="margin-top: 12px;">
+          <strong style="font-size: 13px;">Liens existants ({{ depositLinks.length }})</strong>
+          @if (depositLinksLoading) {
+            <p class="muted" style="font-size: 12.5px;">Chargement…</p>
+          } @else {
+            <div class="deposit-links-list">
+              @for (l of depositLinks; track l.id) {
+                <div class="deposit-link-card" [class.is-inactive]="!l.is_active">
+                  <div style="flex: 1; min-width: 0;">
+                    <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                      <strong>{{ l.title }}</strong>
+                      @if (!l.is_active) {
+                        <span class="tag urgent">Désactivé</span>
+                      } @else {
+                        <span class="status-badge green">Actif</span>
+                      }
+                      @if (l.has_pin) {
+                        <span class="tag">🔐 PIN</span>
+                      }
+                      @if (l.default_period) {
+                        <span class="tag">📅 {{ l.default_period }}</span>
+                      }
+                    </div>
+                    <div class="muted" style="font-size: 11.5px; margin-top: 3px; word-break: break-all;">
+                      {{ buildPublicDepositUrl(l.token) }}
+                    </div>
+                    <div class="muted" style="font-size: 11.5px; margin-top: 3px;">
+                      📎 {{ l.upload_count }} dépôt(s)
+                      @if (l.expires_at) { · Expire le {{ l.expires_at | date: 'dd/MM/yyyy' }} }
+                      @if (l.last_upload_at) { · Dernier dépôt : {{ l.last_upload_at | date: 'dd/MM/yyyy HH:mm' }} }
+                    </div>
+                  </div>
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                    <button type="button" class="admin-btn-action primary" (click)="copyDepositUrl(l)">
+                      {{ copiedLinkId === l.id ? '✓ Copié !' : '📋 Copier' }}
+                    </button>
+                    <button type="button" class="admin-btn-action" (click)="toggleDepositLinkActive(l)">
+                      {{ l.is_active ? '⏸️ Pause' : '▶️ Activer' }}
+                    </button>
+                    <button type="button" class="admin-btn-action danger" (click)="deleteDepositLink(l)">
+                      🗑️
+                    </button>
+                  </div>
+                </div>
+              } @empty {
+                <p class="muted" style="font-size: 12.5px; margin: 8px 0;">
+                  Aucun lien créé pour ce dossier. Générez-en un ci-dessus pour permettre au client d’y déposer ses pièces.
+                </p>
+              }
+            </div>
+          }
+        </div>
+      </div>
     </div>
   }
 

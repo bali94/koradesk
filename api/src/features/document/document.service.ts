@@ -1,3 +1,4 @@
+import { createHash, randomBytes, timingSafeEqual } from 'crypto';
 import {
   BadRequestException,
   ForbiddenException,
@@ -10,7 +11,39 @@ import { DatabaseService } from '../../core/database.service';
 import { TenantRequest } from '../../core/request.types';
 import { id, manager, staff, text } from '../../core/security';
 
-const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 Mo
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const JSZip = require('jszip');
+
+const ALLOWED_REVIEW_STATUSES = new Set(['pending', 'validated', 'incomplete']);
+function normalizeReviewStatus(value: unknown): 'pending' | 'validated' | 'incomplete' {
+  const s = String(value || 'pending').trim().toLowerCase();
+  if (s === 'validated') return 'validated';
+  if (s === 'incomplete') return 'incomplete';
+  return 'pending';
+}
+
+function normalizePeriodLabel(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .trim()
+    .replace(/[^\w\s/-]+/g, '')
+    .slice(0, 24);
+}
+
+function hashDepositPin(token: string, pin: string): string {
+  return createHash('sha256').update(`${token}:${pin.trim()}`).digest('hex');
+}
+
+function verifyDepositPin(token: string, expectedHash: string, candidate: string): boolean {
+  if (!expectedHash) return true;
+  const actual = hashDepositPin(token, candidate || '');
+  const a = Buffer.from(actual, 'hex');
+  const b = Buffer.from(expectedHash, 'hex');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+const MAX_FILE_BYTES = 100 * 1024 * 1024; // 100 Mo (supporte les gros ZIP de 3 000+ factures FNE)
 
 const BLOCKED_EXTENSIONS = /\.(html?|xhtml|svg|js|mjs|cjs|ts|php|exe|bat|cmd|sh|ps1|dll|msi)$/i;
 const ALLOWED_MIMES = new Set([
@@ -473,6 +506,152 @@ export class DocumentService {
     return { ok: true };
   }
 
+  async bulkDeleteFolders(req: TenantRequest, rawIds: unknown) {
+    manager(req.context);
+    if (!Array.isArray(rawIds) || !rawIds.length) {
+      throw new BadRequestException('Sélectionnez au moins un dossier à supprimer.');
+    }
+    const cleanIds = Array.from(
+      new Set(
+        rawIds
+          .slice(0, 200)
+          .map((v) => {
+            try {
+              return id(String(v));
+            } catch {
+              return null;
+            }
+          })
+          .filter((v): v is string => !!v),
+      ),
+    );
+    if (!cleanIds.length) {
+      throw new BadRequestException('Identifiants de dossiers invalides.');
+    }
+    const orgId = req.context.organisationId;
+    const res = await this.db.query(
+      `DELETE FROM document_folders
+       WHERE organisation_id = $1 AND id = ANY($2::uuid[])
+       RETURNING id, name, parent_id`,
+      [orgId, cleanIds],
+    );
+    const parentIds = Array.from(
+      new Set(res.rows.map((r: any) => r.parent_id).filter(Boolean)),
+    );
+    if (parentIds.length) {
+      await this.db.query(
+        'UPDATE document_folders SET updated_at = now() WHERE organisation_id = $1 AND id = ANY($2::uuid[])',
+        [orgId, parentIds],
+      );
+    }
+    if (res.rowCount) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'documents',
+        action: 'folder.bulk_delete',
+        entityType: 'document_folder',
+        entityId: res.rows[0].id,
+        summary: `Suppression groupée de ${res.rowCount} dossier(s) (${res.rows.map((r: any) => r.name).slice(0, 5).join(', ')})`,
+        details: { count: res.rowCount, root_folder_id: parentIds[0] || res.rows[0].id },
+      });
+    }
+    return { ok: true, deleted: res.rowCount || 0 };
+  }
+
+  async bulkDeleteFiles(req: TenantRequest, rawIds: unknown) {
+    if (!Array.isArray(rawIds) || !rawIds.length) {
+      throw new BadRequestException('Sélectionnez au moins un document à supprimer.');
+    }
+    const cleanIds = Array.from(
+      new Set(
+        rawIds
+          .slice(0, 500)
+          .map((v) => {
+            try {
+              return id(String(v));
+            } catch {
+              return null;
+            }
+          })
+          .filter((v): v is string => !!v),
+      ),
+    );
+    if (!cleanIds.length) {
+      throw new BadRequestException('Identifiants de documents invalides.');
+    }
+    const orgId = req.context.organisationId;
+    const rowsRes = await this.db.query(
+      `SELECT id, folder_id, filename
+       FROM document_files
+       WHERE organisation_id = $1 AND id = ANY($2::uuid[])`,
+      [orgId, cleanIds],
+    );
+    const folderCache = new Map<string, { allowed: boolean; folder?: any; reason?: string }>();
+    const allowedIds: string[] = [];
+    const allowedNames: string[] = [];
+    const touchedFolders = new Set<string>();
+    const skipped: Array<{ filename: string; reason: string }> = [];
+
+    for (const row of rowsRes.rows) {
+      let check = folderCache.get(row.folder_id);
+      if (!check) {
+        try {
+          const { folder } = await this.assertCanEditFolder(req, row.folder_id);
+          check = { allowed: true, folder };
+        } catch (err: any) {
+          check = {
+            allowed: false,
+            reason: err?.message || 'Accès en lecture seule sur ce dossier.',
+          };
+        }
+        folderCache.set(row.folder_id, check);
+      }
+      if (check.allowed) {
+        allowedIds.push(row.id);
+        allowedNames.push(row.filename);
+        touchedFolders.add(row.folder_id);
+        if (check.folder?.parent_id) touchedFolders.add(check.folder.parent_id);
+      } else {
+        skipped.push({ filename: row.filename, reason: check.reason || 'Permission insuffisante.' });
+      }
+    }
+
+    if (!allowedIds.length) {
+      throw new ForbiddenException(
+        skipped[0]?.reason || 'Vous n’avez pas le droit de supprimer les documents sélectionnés.',
+      );
+    }
+
+    await this.db.query(
+      'DELETE FROM document_files WHERE organisation_id = $1 AND id = ANY($2::uuid[])',
+      [orgId, allowedIds],
+    );
+    const touchedArr = Array.from(touchedFolders);
+    if (touchedArr.length) {
+      await this.db.query(
+        'UPDATE document_folders SET updated_at = now() WHERE organisation_id = $1 AND id = ANY($2::uuid[])',
+        [orgId, touchedArr],
+      );
+    }
+    const firstFolder = folderCache.get(rowsRes.rows[0].folder_id)?.folder;
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'documents',
+      action: 'file.bulk_delete',
+      entityType: 'document_folder',
+      entityId: firstFolder?.id || allowedIds[0],
+      summary: `Suppression groupée de ${allowedIds.length} document(s) (${allowedNames.slice(0, 5).join(', ')})`,
+      details: {
+        count: allowedIds.length,
+        folder_id: firstFolder?.id,
+        root_folder_id: firstFolder?.parent_id || firstFolder?.id,
+      },
+    });
+    return { ok: true, deleted: allowedIds.length, skipped };
+  }
+
   async getFolderAccess(req: TenantRequest, folderId: string) {
     staff(req.context);
     const orgId = req.context.organisationId;
@@ -616,27 +795,48 @@ export class DocumentService {
     const pageSize = Math.min(100, Math.max(1, parseInt(String(query?.pageSize ?? '25'), 10) || 25));
     const offset = (page - 1) * pageSize;
     const q = String(query?.q ?? '').trim().slice(0, 120);
+    const period = normalizePeriodLabel(query?.period);
+    const reviewStatus = String(query?.reviewStatus ?? '').trim().toLowerCase();
 
     const whereParts = ['df.folder_id = $1', 'df.organisation_id = $2'];
     const params: any[] = [folder.id, orgId];
     if (q) {
       params.push(`%${q}%`);
-      whereParts.push(`(df.filename ILIKE $${params.length} OR df.notes ILIKE $${params.length})`);
+      whereParts.push(
+        `(df.filename ILIKE $${params.length} OR df.notes ILIKE $${params.length} OR df.uploaded_by_label ILIKE $${params.length})`,
+      );
+    }
+    if (period) {
+      params.push(period);
+      whereParts.push(`df.period_label = $${params.length}`);
+    }
+    if (ALLOWED_REVIEW_STATUSES.has(reviewStatus)) {
+      params.push(reviewStatus);
+      whereParts.push(`df.review_status = $${params.length}`);
     }
     const whereSql = whereParts.join(' AND ');
 
-    const [countRes, filesRes, subRes] = await Promise.all([
+    const [countRes, filesRes, periodsRes, subRes] = await Promise.all([
       this.db.query(`SELECT COUNT(*)::int AS total FROM document_files df WHERE ${whereSql}`, params),
       this.db.query(
         `SELECT df.id, df.folder_id, df.filename, df.mime_type, df.size_bytes,
-                df.source, df.notes, df.uploaded_by, df.created_at,
-                u.name AS uploaded_by_name
+                df.source, df.notes, df.period_label, df.review_status, df.uploaded_by_label,
+                df.uploaded_by, df.created_at,
+                COALESCE(u.name, NULLIF(df.uploaded_by_label, ''), 'Client (Portail)') AS uploaded_by_name
          FROM document_files df
          LEFT JOIN users u ON u.id = df.uploaded_by
          WHERE ${whereSql}
          ORDER BY df.created_at DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, pageSize, offset],
+      ),
+      this.db.query(
+        `SELECT DISTINCT period_label
+         FROM document_files
+         WHERE folder_id = $1 AND organisation_id = $2 AND period_label <> ''
+         ORDER BY period_label DESC
+         LIMIT 60`,
+        [folder.id, orgId],
       ),
       !folder.parent_id
         ? this.listFolders(req, { parentId: folder.id, page: 1, pageSize: 50 })
@@ -656,6 +856,7 @@ export class DocumentService {
         my_permission: permission,
       },
       subfolders: subRes.items || [],
+      available_periods: periodsRes.rows.map((r: any) => r.period_label),
       items: filesRes.rows,
       total: countRes.rows[0]?.total ?? 0,
       page,
@@ -742,7 +943,13 @@ export class DocumentService {
     res.send('\uFEFF' + csvRows.join('\r\n'));
   }
 
-  async uploadFilesToFolder(req: TenantRequest, folderId: string, files: any[], notes?: string) {
+  async uploadFilesToFolder(
+    req: TenantRequest,
+    folderId: string,
+    files: any[],
+    notes?: string,
+    periodLabel?: string,
+  ) {
     const { folder } = await this.assertCanEditFolder(req, folderId);
     if (!Array.isArray(files) || !files.length) {
       throw new BadRequestException('Sélectionnez au moins un document à ajouter.');
@@ -750,29 +957,51 @@ export class DocumentService {
     const orgId = req.context.organisationId;
     const userId = req.context.userId;
     const cleanNotes = optText(notes, 300);
+    const cleanPeriod = normalizePeriodLabel(periodLabel) || new Date().toISOString().slice(0, 7);
 
     const inserted: any[] = [];
-    for (const file of files.slice(0, 20)) {
-      if (!file?.buffer?.length) continue;
-      const rawName = String(file.originalname || 'document').trim().slice(0, 180);
+    const skipped: Array<{ filename: string; reason: string }> = [];
+    for (const file of files.slice(0, 50)) {
+      const rawName = String(file?.originalname || 'document').trim().slice(0, 180);
+      if (!file?.buffer?.length) {
+        skipped.push({ filename: rawName, reason: 'Fichier vide (0 octet).' });
+        continue;
+      }
       if (BLOCKED_EXTENSIONS.test(rawName)) {
-        throw new BadRequestException(`Type de fichier non autorisé : ${rawName}`);
+        skipped.push({
+          filename: rawName,
+          reason: 'Extension bloquée pour des raisons de sécurité (exécutable ou script).',
+        });
+        continue;
       }
       if (file.buffer.length > MAX_FILE_BYTES) {
-        throw new BadRequestException(`Fichier trop volumineux (max 15 Mo) : ${rawName}`);
+        skipped.push({
+          filename: rawName,
+          reason: `Fichier trop volumineux (${(file.buffer.length / (1024 * 1024)).toFixed(1)} Mo > limite 100 Mo).`,
+        });
+        continue;
       }
       const mime = String(file.mimetype || 'application/octet-stream').toLowerCase();
       const safeMime = ALLOWED_MIMES.has(mime) ? mime : 'application/octet-stream';
 
       const row = (
         await this.db.query(
-          `INSERT INTO document_files (organisation_id, folder_id, filename, mime_type, size_bytes, source, notes, data, uploaded_by)
-           VALUES ($1, $2, $3, $4, $5, 'upload', $6, $7, $8)
-           RETURNING id, folder_id, filename, mime_type, size_bytes, source, notes, uploaded_by, created_at`,
-          [orgId, folder.id, rawName, safeMime, file.buffer.length, cleanNotes, file.buffer, userId],
+          `INSERT INTO document_files
+             (organisation_id, folder_id, filename, mime_type, size_bytes, source, notes, period_label, review_status, data, uploaded_by)
+           VALUES ($1, $2, $3, $4, $5, 'upload', $6, $7, 'pending', $8, $9)
+           RETURNING id, folder_id, filename, mime_type, size_bytes, source, notes, period_label, review_status, uploaded_by, created_at`,
+          [orgId, folder.id, rawName, safeMime, file.buffer.length, cleanNotes, cleanPeriod, file.buffer, userId],
         )
       ).rows[0];
       inserted.push(row);
+    }
+
+    if (!inserted.length && skipped.length) {
+      const preview = skipped
+        .slice(0, 5)
+        .map((s) => `« ${s.filename} » (${s.reason})`)
+        .join(' ; ');
+      throw new BadRequestException(`Aucun fichier enregistré : ${preview}`);
     }
 
     await this.db.query('UPDATE document_folders SET updated_at = now() WHERE id = $1', [folder.id]);
@@ -791,7 +1020,7 @@ export class DocumentService {
       summary: `Ajout de ${inserted.length} document(s) dans « ${folder.name} » (${inserted.map((f) => f.filename).join(', ').slice(0, 180)})`,
       details: { folder_id: folder.id, root_folder_id: folder.parent_id || folder.id },
     });
-    return { uploaded: inserted.length, items: inserted };
+    return { uploaded: inserted.length, items: inserted, skipped };
   }
 
   /**
@@ -806,9 +1035,10 @@ export class DocumentService {
     const orgId = req.context.organisationId;
     const row = (
       await this.db.query(
-        `INSERT INTO document_files (organisation_id, folder_id, filename, mime_type, size_bytes, source, notes, data, uploaded_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, folder_id, filename, mime_type, size_bytes, source, notes, uploaded_by, created_at`,
+        `INSERT INTO document_files
+           (organisation_id, folder_id, filename, mime_type, size_bytes, source, notes, period_label, review_status, data, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'validated', $9, $10)
+         RETURNING id, folder_id, filename, mime_type, size_bytes, source, notes, period_label, review_status, uploaded_by, created_at`,
         [
           orgId,
           folder.id,
@@ -817,6 +1047,7 @@ export class DocumentService {
           payload.data.length,
           payload.source,
           (payload.notes || '').slice(0, 300),
+          new Date().toISOString().slice(0, 7),
           payload.data,
           req.context.userId,
         ],
@@ -835,7 +1066,7 @@ export class DocumentService {
     };
   }
 
-  async downloadFile(req: TenantRequest, fileId: string, res: any) {
+  async downloadFile(req: TenantRequest, fileId: string, res: any, inline = false) {
     const orgId = req.context.organisationId;
     const fileRow = (
       await this.db.query(
@@ -848,26 +1079,665 @@ export class DocumentService {
     if (!fileRow) throw new NotFoundException('Document introuvable');
 
     const { folder } = await this.assertCanViewFolder(req, fileRow.folder_id);
-    await this.audit?.log({
-      organisationId: orgId,
-      actorId: req.context.userId,
-      module: 'documents',
-      action: 'file.download',
-      entityType: 'document_file',
-      entityId: fileRow.id,
-      summary: `Téléchargement du document « ${fileRow.filename} » (${folder.name})`,
-      details: { folder_id: folder.id, root_folder_id: folder.parent_id || folder.id },
-    });
+    if (!inline) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'documents',
+        action: 'file.download',
+        entityType: 'document_file',
+        entityId: fileRow.id,
+        summary: `Téléchargement du document « ${fileRow.filename} » (${folder.name})`,
+        details: { folder_id: folder.id, root_folder_id: folder.parent_id || folder.id },
+      });
+    }
 
     const safeFilename = String(fileRow.filename || 'document').replace(/["\r\n]/g, '_');
-    res.setHeader('Content-Type', fileRow.mime_type || 'application/octet-stream');
+    const mime = String(fileRow.mime_type || 'application/octet-stream').toLowerCase();
+    const canInline =
+      inline &&
+      (mime === 'application/pdf' ||
+        mime === 'image/png' ||
+        mime === 'image/jpeg' ||
+        mime === 'image/jpg' ||
+        mime === 'image/webp' ||
+        mime === 'text/plain');
+    res.setHeader('Content-Type', mime);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${safeFilename}"; filename*=UTF-8''${encodeURIComponent(safeFilename)}`,
+      `${canInline ? 'inline' : 'attachment'}; filename="${safeFilename}"; filename*=UTF-8''${encodeURIComponent(safeFilename)}`,
     );
     res.send(fileRow.data);
+  }
+
+  /**
+   * Internal helper used by AccountingService to process a file directly from Dossiers without re-uploading.
+   */
+  async readFileForTenant(req: TenantRequest, fileId: string) {
+    const orgId = req.context.organisationId;
+    const fileRow = (
+      await this.db.query(
+        `SELECT id, folder_id, filename, mime_type, size_bytes, data, period_label
+         FROM document_files
+         WHERE id = $1 AND organisation_id = $2`,
+        [id(fileId), orgId],
+      )
+    ).rows[0];
+    if (!fileRow) throw new NotFoundException('Document introuvable');
+    const { folder } = await this.assertCanViewFolder(req, fileRow.folder_id);
+    return {
+      id: fileRow.id,
+      folder_id: folder.id,
+      root_folder_id: folder.parent_id || folder.id,
+      folder_name: folder.name,
+      parent_name: folder.parent_name || '',
+      client_name: folder.client_name || folder.parent_name || folder.name,
+      folder_kind: folder.folder_kind || 'general',
+      filename: fileRow.filename,
+      mime_type: fileRow.mime_type,
+      period_label: fileRow.period_label || '',
+      data: fileRow.data as Buffer,
+    };
+  }
+
+  /**
+   * Lists lightweight file metadata in a folder so AccountingService can stream-process 3000+ FNE files in small chunks.
+   */
+  async listFolderFileRefsForImport(
+    req: TenantRequest,
+    folderId: string,
+    opts?: { period_label?: string; only_pending?: boolean },
+  ) {
+    const { folder } = await this.assertCanViewFolder(req, folderId);
+    const orgId = req.context.organisationId;
+    const where = [
+      'df.organisation_id = $1',
+      'df.folder_id = $2',
+      "df.source NOT IN ('fne_sage', 'fne_csv', 'fne_report', 'bank_sage', 'bank_csv', 'bank_report', 'letter_pdf', 'letter_docx')",
+    ];
+    const params: any[] = [orgId, folder.id];
+    const period = normalizePeriodLabel(opts?.period_label);
+    if (period) {
+      params.push(period);
+      where.push(`df.period_label = $${params.length}`);
+    }
+    if (opts?.only_pending) {
+      where.push(`df.review_status = 'pending'`);
+    }
+    const res = await this.db.query(
+      `SELECT df.id, df.filename, df.mime_type, df.size_bytes, df.period_label, df.review_status
+       FROM document_files df
+       WHERE ${where.join(' AND ')}
+       ORDER BY df.created_at ASC
+       LIMIT 5000`,
+      params,
+    );
+    return {
+      folder: {
+        id: folder.id,
+        root_folder_id: folder.parent_id || folder.id,
+        name: folder.name,
+        parent_name: folder.parent_name || '',
+        client_name: folder.client_name || folder.parent_name || folder.name,
+        folder_kind: folder.folder_kind || 'general',
+      },
+      files: res.rows,
+    };
+  }
+
+  async readFilesBatchForOrg(orgId: string, fileIds: string[]) {
+    if (!fileIds.length) return [];
+    const res = await this.db.query(
+      `SELECT id, filename, mime_type, size_bytes, data
+       FROM document_files
+       WHERE organisation_id = $1 AND id = ANY($2::uuid[])`,
+      [orgId, fileIds],
+    );
+    return res.rows;
+  }
+
+  async markFilesReviewStatus(
+    orgId: string,
+    fileIds: string[],
+    status: 'pending' | 'validated' | 'incomplete',
+  ) {
+    if (!fileIds.length) return;
+    await this.db.query(
+      `UPDATE document_files SET review_status = $3
+       WHERE organisation_id = $1 AND id = ANY($2::uuid[])`,
+      [orgId, fileIds, status],
+    );
+  }
+
+  async updateFileMetadata(req: TenantRequest, fileId: string, body: any) {
+    const orgId = req.context.organisationId;
+    const fileRow = (
+      await this.db.query(
+        `SELECT id, folder_id, filename, notes, period_label, review_status
+         FROM document_files
+         WHERE id = $1 AND organisation_id = $2`,
+        [id(fileId), orgId],
+      )
+    ).rows[0];
+    if (!fileRow) throw new NotFoundException('Document introuvable');
+
+    const { folder } = await this.assertCanEditFolder(req, fileRow.folder_id);
+    const nextStatus =
+      body?.review_status !== undefined
+        ? normalizeReviewStatus(body.review_status)
+        : fileRow.review_status;
+    const nextPeriod =
+      body?.period_label !== undefined
+        ? normalizePeriodLabel(body.period_label)
+        : fileRow.period_label;
+    const nextNotes = body?.notes !== undefined ? optText(body.notes, 300) : fileRow.notes;
+
+    const updated = (
+      await this.db.query(
+        `UPDATE document_files
+         SET review_status = $1, period_label = $2, notes = $3
+         WHERE id = $4 AND organisation_id = $5
+         RETURNING id, folder_id, filename, mime_type, size_bytes, source, notes, period_label, review_status, uploaded_by, created_at`,
+        [nextStatus, nextPeriod, nextNotes, fileRow.id, orgId],
+      )
+    ).rows[0];
+
+    const statusLabel =
+      nextStatus === 'validated' ? 'Validé' : nextStatus === 'incomplete' ? 'Incomplet' : 'À vérifier';
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'documents',
+      action: 'file.review_update',
+      entityType: 'document_file',
+      entityId: fileRow.id,
+      summary: `Mise à jour du document « ${fileRow.filename} » (${statusLabel}${nextPeriod ? ' · ' + nextPeriod : ''})`,
+      details: {
+        folder_id: folder.id,
+        root_folder_id: folder.parent_id || folder.id,
+        review_status: nextStatus,
+        period_label: nextPeriod,
+      },
+    });
+    return updated;
+  }
+
+  async searchFiles(req: TenantRequest, query?: any) {
+    const orgId = req.context.organisationId;
+    const userId = req.context.userId;
+    const role = req.context.role;
+    const isMgr = this.isManagerRole(role);
+    const q = String(query?.q ?? '').trim().slice(0, 120);
+    const period = normalizePeriodLabel(query?.period);
+    const reviewStatus = String(query?.reviewStatus ?? '').trim().toLowerCase();
+    const page = Math.max(1, parseInt(String(query?.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(50, Math.max(1, parseInt(String(query?.pageSize ?? '25'), 10) || 25));
+    const offset = (page - 1) * pageSize;
+
+    const whereParts: string[] = ['df.organisation_id = $1'];
+    const params: any[] = [orgId, userId];
+
+    if (!isMgr) {
+      if (role === 'requester') {
+        whereParts.push(`(f.created_by = $2 OR a.user_id IS NOT NULL)`);
+      } else {
+        whereParts.push(`(f.access_scope = 'all' OR f.created_by = $2 OR a.user_id IS NOT NULL)`);
+      }
+    }
+    if (q) {
+      params.push(`%${q}%`);
+      const pIdx = params.length;
+      whereParts.push(
+        `(df.filename ILIKE $${pIdx} OR df.notes ILIKE $${pIdx} OR df.uploaded_by_label ILIKE $${pIdx} OR f.name ILIKE $${pIdx} OR f.client_name ILIKE $${pIdx} OR pf.name ILIKE $${pIdx})`,
+      );
+    }
+    if (period) {
+      params.push(period);
+      whereParts.push(`df.period_label = $${params.length}`);
+    }
+    if (ALLOWED_REVIEW_STATUSES.has(reviewStatus)) {
+      params.push(reviewStatus);
+      whereParts.push(`df.review_status = $${params.length}`);
+    }
+
+    const whereSql = whereParts.join(' AND ');
+    const baseFrom = `
+      FROM document_files df
+      JOIN document_folders f ON f.id = df.folder_id
+      LEFT JOIN document_folders pf ON pf.id = f.parent_id
+      LEFT JOIN users u ON u.id = df.uploaded_by
+      LEFT JOIN document_folder_access a ON a.folder_id = f.id AND a.user_id = $2
+    `;
+
+    const [countRes, rowsRes, periodsRes] = await Promise.all([
+      this.db.query(`SELECT COUNT(*)::int AS total ${baseFrom} WHERE ${whereSql}`, params),
+      this.db.query(
+        `SELECT df.id, df.folder_id, df.filename, df.mime_type, df.size_bytes,
+                df.source, df.notes, df.period_label, df.review_status, df.uploaded_by_label,
+                df.created_at,
+                COALESCE(u.name, NULLIF(df.uploaded_by_label, ''), 'Client (Portail)') AS uploaded_by_name,
+                f.name AS folder_name, f.folder_kind, f.parent_id, f.client_name,
+                pf.name AS parent_name,
+                CASE
+                  WHEN $3::boolean OR f.created_by = $2 THEN 'manage'
+                  WHEN a.permission = 'edit' THEN 'edit'
+                  WHEN a.permission = 'view' THEN 'view'
+                  WHEN f.access_scope = 'all' AND $4::text = 'member' THEN 'edit'
+                  ELSE 'view'
+                END AS folder_permission
+         ${baseFrom}
+         WHERE ${whereSql}
+         ORDER BY df.created_at DESC
+         LIMIT $${params.length + 3} OFFSET $${params.length + 4}`,
+        [...params, isMgr, role, pageSize, offset],
+      ),
+      this.db.query(
+        `SELECT DISTINCT df.period_label
+         FROM document_files df
+         WHERE df.organisation_id = $1 AND df.period_label <> ''
+         ORDER BY df.period_label DESC
+         LIMIT 60`,
+        [orgId],
+      ),
+    ]);
+
+    return {
+      items: rowsRes.rows.map((r: any) => ({
+        ...r,
+        folder_path: r.parent_name ? `${r.parent_name} › ${r.folder_name}` : r.folder_name,
+      })),
+      available_periods: periodsRes.rows.map((r: any) => r.period_label),
+      total: countRes.rows[0]?.total ?? 0,
+      page,
+      pageSize,
+    };
+  }
+
+  async downloadFolderZip(req: TenantRequest, folderId: string, res: any) {
+    const { folder } = await this.assertCanViewFolder(req, folderId);
+    const orgId = req.context.organisationId;
+    const isParent = !folder.parent_id;
+
+    let filesRows: any[] = [];
+    if (isParent) {
+      const subRes = await this.db.query(
+        `SELECT df.filename, df.period_label, df.data, f.name AS folder_name, f.id AS fid
+         FROM document_files df
+         JOIN document_folders f ON f.id = df.folder_id
+         WHERE df.organisation_id = $1 AND (f.id = $2 OR f.parent_id = $2)
+         ORDER BY f.name ASC, df.created_at DESC
+         LIMIT 250`,
+        [orgId, folder.id],
+      );
+      filesRows = subRes.rows;
+    } else {
+      const subRes = await this.db.query(
+        `SELECT df.filename, df.period_label, df.data, f.name AS folder_name, f.id AS fid
+         FROM document_files df
+         JOIN document_folders f ON f.id = df.folder_id
+         WHERE df.organisation_id = $1 AND f.id = $2
+         ORDER BY df.created_at DESC
+         LIMIT 250`,
+        [orgId, folder.id],
+      );
+      filesRows = subRes.rows;
+    }
+
+    if (!filesRows.length) {
+      throw new BadRequestException('Ce dossier ne contient aucun fichier à exporter en ZIP.');
+    }
+
+    const zip = new JSZip();
+    const usedPaths = new Map<string, number>();
+    const cleanSeg = (s: string) =>
+      String(s || 'dossier')
+        .replace(/[\\/:*?"<>|]+/g, '_')
+        .trim()
+        .slice(0, 80) || 'dossier';
+
+    for (const row of filesRows) {
+      const prefix = isParent && row.fid !== folder.id ? `${cleanSeg(row.folder_name)}/` : '';
+      const periodPrefix = row.period_label ? `${cleanSeg(row.period_label)}/` : '';
+      const baseName = cleanSeg(row.filename);
+      let entryPath = `${prefix}${periodPrefix}${baseName}`;
+      const count = usedPaths.get(entryPath.toLowerCase()) || 0;
+      if (count > 0) {
+        const dot = baseName.lastIndexOf('.');
+        const dedup =
+          dot > 0
+            ? `${baseName.slice(0, dot)}_${count + 1}${baseName.slice(dot)}`
+            : `${baseName}_${count + 1}`;
+        entryPath = `${prefix}${periodPrefix}${dedup}`;
+      }
+      usedPaths.set(`${prefix}${periodPrefix}${baseName}`.toLowerCase(), count + 1);
+      zip.file(entryPath, row.data);
+    }
+
+    const zipBuffer: Buffer = await zip.generateAsync({
+      type: 'nodebuffer',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'documents',
+      action: 'folder.export_zip',
+      entityType: 'document_folder',
+      entityId: folder.id,
+      summary: `Export ZIP du dossier « ${folder.name} » (${filesRows.length} fichier(s))`,
+      details: { folder_id: folder.id, root_folder_id: folder.parent_id || folder.id },
+    });
+
+    const safeName = cleanSeg(folder.name).replace(/\s+/g, '_');
+    const zipFilename = `Dossier_${safeName}_${new Date().toISOString().slice(0, 10)}.zip`;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${zipFilename}"; filename*=UTF-8''${encodeURIComponent(zipFilename)}`,
+    );
+    res.send(zipBuffer);
+  }
+
+  /* =====================================================================
+   * LIENS DE DÉPÔT CLIENT SÉCURISÉS (PORTAIL PUBLIC)
+   * ===================================================================== */
+  async listDepositLinks(req: TenantRequest, folderId: string) {
+    const { folder } = await this.assertCanEditFolder(req, folderId);
+    const orgId = req.context.organisationId;
+    const res = await this.db.query(
+      `SELECT l.id, l.folder_id, l.token, l.title, l.instructions, l.has_pin,
+              l.default_period, l.expires_at, l.is_active, l.upload_count,
+              l.last_upload_at, l.created_at, u.name AS created_by_name
+       FROM document_deposit_links l
+       LEFT JOIN users u ON u.id = l.created_by
+       WHERE l.organisation_id = $1 AND l.folder_id = $2
+       ORDER BY l.created_at DESC`,
+      [orgId, folder.id],
+    );
+    return {
+      folder_id: folder.id,
+      folder_name: folder.parent_name ? `${folder.parent_name} › ${folder.name}` : folder.name,
+      items: res.rows,
+    };
+  }
+
+  async createDepositLink(req: TenantRequest, folderId: string, body: any) {
+    staff(req.context);
+    const { folder } = await this.assertCanEditFolder(req, folderId);
+    const orgId = req.context.organisationId;
+    const token = randomBytes(24).toString('base64url');
+    const title =
+      optText(body?.title, 160) ||
+      `Dépôt de pièces — ${folder.parent_name ? `${folder.parent_name} (${folder.name})` : folder.name}`;
+    const instructions = optText(body?.instructions, 500);
+    const pinRaw = String(body?.pin || '').trim().slice(0, 20);
+    const hasPin = pinRaw.length > 0;
+    const pinHash = hasPin ? hashDepositPin(token, pinRaw) : '';
+    const defaultPeriod = normalizePeriodLabel(body?.default_period) || new Date().toISOString().slice(0, 7);
+    const expiresDays = Number(body?.expires_in_days);
+    const expiresAt =
+      Number.isFinite(expiresDays) && expiresDays > 0
+        ? new Date(Date.now() + Math.min(365, expiresDays) * 86400 * 1000).toISOString()
+        : null;
+
+    const row = (
+      await this.db.query(
+        `INSERT INTO document_deposit_links
+           (organisation_id, folder_id, token, title, instructions, pin_hash, has_pin, default_period, expires_at, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         RETURNING id, folder_id, token, title, instructions, has_pin, default_period, expires_at, is_active, upload_count, last_upload_at, created_at`,
+        [orgId, folder.id, token, title, instructions, pinHash, hasPin, defaultPeriod, expiresAt, req.context.userId],
+      )
+    ).rows[0];
+
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'documents',
+      action: 'deposit_link.create',
+      entityType: 'document_folder',
+      entityId: folder.id,
+      summary: `Création d’un lien de dépôt client pour « ${folder.name} »${hasPin ? ' (protégé par PIN)' : ''}`,
+      details: { folder_id: folder.id, root_folder_id: folder.parent_id || folder.id, link_id: row.id },
+    });
+    return row;
+  }
+
+  async updateDepositLink(req: TenantRequest, linkId: string, body: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const existing = (
+      await this.db.query(
+        'SELECT * FROM document_deposit_links WHERE id = $1 AND organisation_id = $2',
+        [id(linkId), orgId],
+      )
+    ).rows[0];
+    if (!existing) throw new NotFoundException('Lien de dépôt introuvable');
+    await this.assertCanEditFolder(req, existing.folder_id);
+
+    const isActive = body?.is_active !== undefined ? Boolean(body.is_active) : existing.is_active;
+    const updated = (
+      await this.db.query(
+        `UPDATE document_deposit_links SET is_active = $1
+         WHERE id = $2 AND organisation_id = $3
+         RETURNING id, folder_id, token, title, instructions, has_pin, default_period, expires_at, is_active, upload_count, last_upload_at, created_at`,
+        [isActive, existing.id, orgId],
+      )
+    ).rows[0];
+    return updated;
+  }
+
+  async deleteDepositLink(req: TenantRequest, linkId: string) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const existing = (
+      await this.db.query(
+        'SELECT * FROM document_deposit_links WHERE id = $1 AND organisation_id = $2',
+        [id(linkId), orgId],
+      )
+    ).rows[0];
+    if (!existing) throw new NotFoundException('Lien de dépôt introuvable');
+    const { folder } = await this.assertCanEditFolder(req, existing.folder_id);
+    await this.db.query('DELETE FROM document_deposit_links WHERE id = $1 AND organisation_id = $2', [
+      existing.id,
+      orgId,
+    ]);
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'documents',
+      action: 'deposit_link.delete',
+      entityType: 'document_folder',
+      entityId: folder.id,
+      summary: `Révocation d’un lien de dépôt client sur « ${folder.name} »`,
+      details: { folder_id: folder.id, root_folder_id: folder.parent_id || folder.id },
+    });
+    return { ok: true };
+  }
+
+  async getPublicDepositInfo(rawToken: string) {
+    const token = String(rawToken || '').trim();
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) {
+      throw new NotFoundException('Lien de dépôt introuvable ou invalide.');
+    }
+    const row = (
+      await this.db.query(
+        `SELECT l.id, l.title, l.instructions, l.has_pin, l.default_period, l.expires_at, l.is_active,
+                f.name AS folder_name, f.folder_kind, f.client_name, pf.name AS parent_name,
+                o.name AS organisation_name,
+                COALESCE(cs.cabinet_name, o.name) AS cabinet_name,
+                cs.logo_media_id,
+                w.logo_url AS site_logo_url
+         FROM document_deposit_links l
+         JOIN document_folders f ON f.id = l.folder_id
+         LEFT JOIN document_folders pf ON pf.id = f.parent_id
+         JOIN organisations o ON o.id = l.organisation_id
+         LEFT JOIN accounting_cabinet_settings cs ON cs.organisation_id = l.organisation_id
+         LEFT JOIN organisation_websites w ON w.organisation_id = l.organisation_id
+         WHERE l.token = $1
+         LIMIT 1`,
+        [token],
+      )
+    ).rows[0];
+    if (!row) throw new NotFoundException('Lien de dépôt introuvable ou révoqué.');
+
+    const expired = !!row.expires_at && new Date(row.expires_at).getTime() < Date.now();
+    const logoUrl = row.logo_media_id
+      ? `/api/website/media/${row.logo_media_id}`
+      : row.site_logo_url || '';
+
+    return {
+      title: row.title,
+      instructions: row.instructions || '',
+      has_pin: Boolean(row.has_pin),
+      default_period: row.default_period || new Date().toISOString().slice(0, 7),
+      expires_at: row.expires_at,
+      is_active: Boolean(row.is_active) && !expired,
+      expired,
+      revoked: !row.is_active,
+      folder_name: row.folder_name,
+      client_name: row.client_name || row.parent_name || '',
+      cabinet_name: row.cabinet_name || row.organisation_name || 'KoraDesk',
+      logo_url: logoUrl,
+    };
+  }
+
+  async uploadPublicDepositFiles(rawToken: string, files: any[], body: any) {
+    const token = String(rawToken || '').trim();
+    if (!/^[A-Za-z0-9_-]{16,80}$/.test(token)) {
+      throw new NotFoundException('Lien de dépôt invalide.');
+    }
+    const link = (
+      await this.db.query(
+        `SELECT l.*, f.name AS folder_name, f.parent_id
+         FROM document_deposit_links l
+         JOIN document_folders f ON f.id = l.folder_id
+         WHERE l.token = $1
+         LIMIT 1`,
+        [token],
+      )
+    ).rows[0];
+    if (!link) throw new NotFoundException('Lien de dépôt introuvable.');
+    if (!link.is_active) {
+      throw new ForbiddenException('Ce lien de dépôt a été désactivé par le cabinet.');
+    }
+    if (link.expires_at && new Date(link.expires_at).getTime() < Date.now()) {
+      throw new ForbiddenException('Ce lien de dépôt a expiré.');
+    }
+    if (link.has_pin && !verifyDepositPin(link.token, link.pin_hash, String(body?.pin || ''))) {
+      throw new ForbiddenException('Code d’accès (PIN) incorrect.');
+    }
+    if (!Array.isArray(files) || !files.length) {
+      throw new BadRequestException('Veuillez sélectionner au moins un fichier à déposer.');
+    }
+
+    const depositorName = optText(body?.depositor_name, 120) || 'Client (Portail dépôt)';
+    const cleanNotes = optText(body?.notes, 300);
+    const cleanPeriod =
+      normalizePeriodLabel(body?.period_label) ||
+      link.default_period ||
+      new Date().toISOString().slice(0, 7);
+
+    const inserted: any[] = [];
+    const skipped: Array<{ filename: string; reason: string }> = [];
+    for (const file of files.slice(0, 50)) {
+      const rawName = String(file?.originalname || 'document').trim().slice(0, 180);
+      if (!file?.buffer?.length) {
+        skipped.push({ filename: rawName, reason: 'Fichier vide (0 octet).' });
+        continue;
+      }
+      if (BLOCKED_EXTENSIONS.test(rawName)) {
+        skipped.push({
+          filename: rawName,
+          reason: 'Extension non autorisée (fichier exécutable ou script bloqué).',
+        });
+        continue;
+      }
+      if (file.buffer.length > MAX_FILE_BYTES) {
+        skipped.push({
+          filename: rawName,
+          reason: `Fichier trop volumineux (${(file.buffer.length / (1024 * 1024)).toFixed(1)} Mo > limite 100 Mo).`,
+        });
+        continue;
+      }
+      const mime = String(file.mimetype || 'application/octet-stream').toLowerCase();
+      const safeMime = ALLOWED_MIMES.has(mime) ? mime : 'application/octet-stream';
+
+      const row = (
+        await this.db.query(
+          `INSERT INTO document_files
+             (organisation_id, folder_id, filename, mime_type, size_bytes, source, notes, period_label, review_status, uploaded_by_label, data, uploaded_by)
+           VALUES ($1, $2, $3, $4, $5, 'client_portal', $6, $7, 'pending', $8, $9, NULL)
+           RETURNING id, filename, size_bytes, period_label, created_at`,
+          [
+            link.organisation_id,
+            link.folder_id,
+            rawName,
+            safeMime,
+            file.buffer.length,
+            cleanNotes,
+            cleanPeriod,
+            depositorName,
+            file.buffer,
+          ],
+        )
+      ).rows[0];
+      inserted.push(row);
+    }
+
+    if (!inserted.length && skipped.length) {
+      const preview = skipped
+        .slice(0, 5)
+        .map((s) => `« ${s.filename} » (${s.reason})`)
+        .join(' ; ');
+      throw new BadRequestException(`Aucun fichier transmis : ${preview}`);
+    }
+
+    await this.db.query(
+      `UPDATE document_deposit_links
+       SET upload_count = upload_count + $1, last_upload_at = now()
+       WHERE id = $2`,
+      [inserted.length, link.id],
+    );
+    await this.db.query('UPDATE document_folders SET updated_at = now() WHERE id = $1', [
+      link.folder_id,
+    ]);
+    if (link.parent_id) {
+      await this.db.query('UPDATE document_folders SET updated_at = now() WHERE id = $1', [
+        link.parent_id,
+      ]);
+    }
+
+    if (link.created_by) {
+      await this.audit?.log({
+        organisationId: link.organisation_id,
+        actorId: link.created_by,
+        module: 'documents',
+        action: 'portal.upload',
+        entityType: 'document_folder',
+        entityId: link.folder_id,
+        summary: `Dépôt client (${depositorName}) : ${inserted.length} document(s) dans « ${link.folder_name} » (${inserted.map((f) => f.filename).join(', ').slice(0, 160)})`,
+        details: {
+          folder_id: link.folder_id,
+          root_folder_id: link.parent_id || link.folder_id,
+          link_id: link.id,
+          depositor_name: depositorName,
+          period_label: cleanPeriod,
+        },
+      });
+    }
+
+    return {
+      ok: true,
+      uploaded: inserted.length,
+      items: inserted,
+      skipped,
+    };
   }
 
   async deleteFile(req: TenantRequest, fileId: string) {

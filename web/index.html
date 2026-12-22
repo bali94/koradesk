@@ -1,12 +1,58 @@
-<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="/"><title>KoraDesk — Vos équipes avancent</title><meta name="description" content="Centralisez les demandes, organisez les projets et coordonnez vos équipes. KoraDesk accompagne les entreprises, ateliers, ONG, écoles et organisations en Afrique."><meta name="theme-color" content="#0ea5e9"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="KoraDesk"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/favicon.svg"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/styles.css?v=54"><script>
-document.addEventListener('contextmenu',function(e){e.preventDefault();},false);
-document.addEventListener('keydown',function(e){
-  if(e.key==='F12'||e.keyCode===123)return e.preventDefault(),!1;
-  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&['I','i','J','j','C','c'].includes(e.key))return e.preventDefault(),!1;
-  if((e.ctrlKey||e.metaKey)&&['u','U','s','S'].includes(e.key))return e.preventDefault(),!1;
-},false);
-try{
-  var _b=function(){console.clear();console.log('%c⚠️ KORADESK — ESPACE PRIVÉ ET PROTÉGÉ','color:#dc2626;font-size:20px;font-weight:900;');console.log('%cCe logiciel et ses composants sont la propriété exclusive de COMMIT SOLUTIONS SARL.\nToute reproduction, décompilation ou rétro-ingénierie est strictement interdite.','color:#0f172a;font-size:13px;line-height:1.5;');};
-  _b();setInterval(_b,2000);
-}catch(_){}
-</script></head><body><kora-app></kora-app><script type="module" src="/main.js?v=54"></script><script>if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }); }</script></body></html>
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><base href="/"><title>KoraDesk — Vos équipes avancent</title><meta name="description" content="Centralisez les demandes, organisez les projets et coordonnez vos équipes. KoraDesk accompagne les entreprises, ateliers, ONG, écoles et organisations en Afrique."><meta name="theme-color" content="#0ea5e9"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="KoraDesk"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/favicon.svg"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="stylesheet" href="/styles.css?v=59"><script>
+(function(){
+  var _stop=function(e){e.preventDefault();e.stopPropagation();return false;};
+  document.addEventListener('contextmenu',_stop,true);
+  document.addEventListener('keydown',function(e){
+    var k=(e.key||'').toLowerCase();
+    var mod=e.ctrlKey||e.metaKey;
+    if(e.key==='F12'||e.keyCode===123)return _stop(e);
+    if(mod&&e.shiftKey&&['i','j','c','k','e','m'].indexOf(k)!==-1)return _stop(e);
+    if(e.metaKey&&e.altKey&&['i','j','c','u','e','k'].indexOf(k)!==-1)return _stop(e);
+    if(mod&&['u','s'].indexOf(k)!==-1)return _stop(e);
+  },true);
+  var isProd=/(^|\.)koradesk\.net$/i.test(location.hostname);
+  try{
+    var _log=console.log?console.log.bind(console):function(){};
+    var _clr=console.clear?console.clear.bind(console):function(){};
+    var _warnBanner=function(){
+      try{
+        _clr();
+        _log('%c⚠️ KORADESK — ESPACE PRIVÉ ET PROTÉGÉ','color:#dc2626;font-size:20px;font-weight:900;');
+        _log('%cCe logiciel et ses composants sont la propriété exclusive de COMMIT SOLUTIONS SARL.\nToute inspection, reproduction, décompilation ou rétro-ingénierie est strictement interdite.','color:#0f172a;font-size:13px;line-height:1.5;');
+      }catch(_){}
+    };
+    _warnBanner();
+    if(isProd){
+      var _noop=function(){};
+      ['log','info','debug','warn','table','dir','dirxml','trace','group','groupCollapsed'].forEach(function(m){
+        try{console[m]=_noop;}catch(_){}
+      });
+      var _shield=null;
+      var _checkDevTools=function(){
+        try{
+          var zoom=window.visualViewport&&window.visualViewport.scale?window.visualViewport.scale:1;
+          if(zoom>1.05||window.innerWidth<640)return;
+          var wDiff=window.outerWidth-window.innerWidth;
+          var hDiff=window.outerHeight-window.innerHeight;
+          var opened=(wDiff>220)||(hDiff>240);
+          if(opened){
+            _warnBanner();
+            if(!_shield&&document.body){
+              _shield=document.createElement('div');
+              _shield.id='kora-protect-shield';
+              _shield.style.cssText='position:fixed;inset:0;z-index:2147483647;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;font-family:system-ui,-apple-system,sans-serif;';
+              _shield.innerHTML='<div style="max-width:460px;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:28px 24px;"><div style="font-size:36px;margin-bottom:10px;">🔒</div><h2 style="margin:0 0 8px;font-size:20px;color:#fff;">Accès protégé — KoraDesk</h2><p style="margin:0;font-size:14px;color:#cbd5e1;line-height:1.6;">Les outils d’inspection du navigateur ne sont pas autorisés sur cette plateforme. Veuillez les fermer pour reprendre votre session.</p></div>';
+              document.body.appendChild(_shield);
+            }
+          }else if(_shield){
+            _shield.remove();
+            _shield=null;
+          }
+        }catch(_){}
+      };
+      setInterval(_checkDevTools,1200);
+      window.addEventListener('resize',_checkDevTools);
+    }
+  }catch(_){}
+})();
+</script></head><body><kora-app></kora-app><script type="module" src="/main.js?v=59"></script><script>if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); }); }</script></body></html>

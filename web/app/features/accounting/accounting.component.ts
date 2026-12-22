@@ -57,6 +57,168 @@ export class AccountingComponent implements OnInit {
   busy = false;
   error = '';
   notice = '';
+  /* --- Paramètres d'export Sage 100 i7 v8.01 (sauvegardés localement) --- */
+  showSageConfig = false;
+  sageExportOpts = {
+    journalPurchase: 'ACH',
+    journalSale: 'VTE',
+    journalBank: 'BQE',
+    accountLength: 7,
+    supplierAccount: '4011000',
+    clientAccount: '4111000',
+    tvaDeductibleAccount: '4452000',
+    tvaCollectedAccount: '4431000',
+    includeTiers: true,
+  };
+
+  private loadSageExportOpts() {
+    try {
+      const raw = localStorage.getItem('koradesk_sage_export_opts');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          this.sageExportOpts = { ...this.sageExportOpts, ...parsed };
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  saveSageExportOpts() {
+    try {
+      localStorage.setItem('koradesk_sage_export_opts', JSON.stringify(this.sageExportOpts));
+    } catch {
+      // Ignore storage errors
+    }
+    this.sync();
+  }
+
+  private buildSageQueryParams(): string {
+    const p = new URLSearchParams();
+    p.set('journalPurchase', this.sageExportOpts.journalPurchase || 'ACH');
+    p.set('journalSale', this.sageExportOpts.journalSale || 'VTE');
+    p.set('journalBank', this.sageExportOpts.journalBank || 'BQE');
+    p.set('accountLength', String(this.sageExportOpts.accountLength || 7));
+    p.set('supplierAccount', this.sageExportOpts.supplierAccount || '4011000');
+    p.set('clientAccount', this.sageExportOpts.clientAccount || '4111000');
+    p.set('tvaDeductibleAccount', this.sageExportOpts.tvaDeductibleAccount || '4452000');
+    p.set('tvaCollectedAccount', this.sageExportOpts.tvaCollectedAccount || '4431000');
+    p.set('includeTiers', this.sageExportOpts.includeTiers ? '1' : '0');
+    return p.toString();
+  }
+
+  /* --- Sélection multiple pour suppression groupée (Cabinet) --- */
+  selectedClientProfileIds = new Set<string>();
+  selectedLetterIds = new Set<string>();
+  selectedFneBatchIds = new Set<string>();
+  selectedFneInvoiceIds = new Set<string>();
+  selectedBankStatementIds = new Set<string>();
+  bulkDeleting = false;
+
+  toggleSelection(set: Set<string>, itemId: string, event?: Event) {
+    event?.stopPropagation();
+    if (set.has(itemId)) set.delete(itemId);
+    else set.add(itemId);
+    this.sync();
+  }
+
+  toggleAllSelection(set: Set<string>, items: any[], checked: boolean) {
+    if (checked) {
+      for (const it of items) {
+        if (it?.id) set.add(it.id);
+      }
+    } else {
+      for (const it of items) {
+        if (it?.id) set.delete(it.id);
+      }
+    }
+    this.sync();
+  }
+
+  areAllSelected(set: Set<string>, items: any[]): boolean {
+    if (!items.length) return false;
+    return items.every((it) => it?.id && set.has(it.id));
+  }
+
+  async bulkDelete(
+    kind: 'clients' | 'letters' | 'fneBatches' | 'fneInvoices' | 'bankStatements',
+  ) {
+    const config: Record<
+      typeof kind,
+      { set: Set<string>; endpoint: string; label: string }
+    > = {
+      clients: {
+        set: this.selectedClientProfileIds,
+        endpoint: 'accounting/clients/bulk-delete',
+        label: 'profil(s) client(s)',
+      },
+      letters: {
+        set: this.selectedLetterIds,
+        endpoint: 'accounting/mission-letters/bulk-delete',
+        label: 'lettre(s) de mission',
+      },
+      fneBatches: {
+        set: this.selectedFneBatchIds,
+        endpoint: 'accounting/fne/batches/bulk-delete',
+        label: 'lot(s) FNE',
+      },
+      fneInvoices: {
+        set: this.selectedFneInvoiceIds,
+        endpoint: 'accounting/fne/invoices/bulk-delete',
+        label: 'facture(s) FNE',
+      },
+      bankStatements: {
+        set: this.selectedBankStatementIds,
+        endpoint: 'accounting/bank/statements/bulk-delete',
+        label: 'relevé(s) bancaire(s)',
+      },
+    };
+    const cfg = config[kind];
+    const ids = Array.from(cfg.set);
+    if (!ids.length) return;
+    if (!confirm(`Supprimer définitivement les ${ids.length} ${cfg.label} sélectionné(s) ?`)) {
+      return;
+    }
+    this.bulkDeleting = true;
+    this.error = '';
+    this.notice = '';
+    this.sync();
+    try {
+      const res = await this.vm.api(cfg.endpoint, 'POST', { ids });
+      cfg.set.clear();
+      const deletedCount = res?.deleted ?? ids.length;
+      this.notice = `${deletedCount} ${cfg.label} supprimé(s).`;
+      if (kind === 'clients') {
+        await this.loadClientProfiles();
+      } else if (kind === 'letters') {
+        await this.loadLetters(this.lettersPage);
+      } else if (kind === 'fneBatches') {
+        if (this.selectedFneBatch && ids.includes(this.selectedFneBatch.id)) {
+          this.selectedFneBatch = null;
+          this.fneInvoices = [];
+        }
+        await this.loadFneBatches(this.fneBatchesPage);
+      } else if (kind === 'fneInvoices') {
+        if (this.selectedFneBatch) {
+          await this.openFneBatch(this.selectedFneBatch.id, this.fneInvoicesPage, this.fneBatchView);
+          await this.loadFneBatches(this.fneBatchesPage);
+        }
+      } else if (kind === 'bankStatements') {
+        if (this.selectedStatement && ids.includes(this.selectedStatement.id)) {
+          this.selectedStatement = null;
+          this.bankOps = [];
+        }
+        await this.loadBankStatements(this.bankPage);
+      }
+    } catch (e: any) {
+      this.error = e?.message || `Suppression groupée impossible (${cfg.label}).`;
+    } finally {
+      this.bulkDeleting = false;
+      this.sync();
+    }
+  }
+
   private lettersLoaded = false;
   private fneLoaded = false;
   private bankLoaded = false;
@@ -222,6 +384,7 @@ export class AccountingComponent implements OnInit {
   reconciling = false;
 
   ngOnInit() {
+    this.loadSageExportOpts();
     this.draftCabinetName = this.vm.currentOrgName;
     void Promise.all([this.loadLetterDefaults(), this.loadLetters(1), this.loadClientProfiles()]);
   }
@@ -1493,16 +1656,17 @@ export class AccountingComponent implements OnInit {
   async exportFne(batch: any, format: 'csv' | 'sage') {
     this.busy = true;
     try {
-      const blob = await this.vm.api(`accounting/fne/batches/${batch.id}/export?format=${format}`);
+      const qs = format === 'sage' ? `&${this.buildSageQueryParams()}` : '';
+      const blob = await this.vm.api(`accounting/fne/batches/${batch.id}/export?format=${format}${qs}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${format === 'sage' ? 'SAGE100v7_FNE' : 'ecritures_FNE'}_${String(batch.dossier_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.${format === 'sage' ? 'txt' : 'csv'}`;
+      a.download = `${format === 'sage' ? 'SAGE100i7_FNE' : 'ecritures_FNE'}_${String(batch.dossier_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.${format === 'sage' ? 'txt' : 'csv'}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      this.notice = `Export ${format === 'sage' ? 'Sage Ligne 100 v7 (.txt · ANSI · JJMMAA)' : 'Excel / CSV'} téléchargé !`;
+      this.notice = `Export ${format === 'sage' ? 'Sage 100 i7 v8.01 (.txt · #VER 18 · ANSI)' : 'Excel / CSV'} téléchargé !`;
     } catch (e: any) {
       this.error = e?.message || 'Export impossible.';
     } finally {
@@ -1931,16 +2095,17 @@ export class AccountingComponent implements OnInit {
   async exportBank(stmt: any, format: 'csv' | 'sage') {
     this.busy = true;
     try {
-      const blob = await this.vm.api(`accounting/bank/statements/${stmt.id}/export?format=${format}`);
+      const qs = format === 'sage' ? `&${this.buildSageQueryParams()}` : '';
+      const blob = await this.vm.api(`accounting/bank/statements/${stmt.id}/export?format=${format}${qs}`);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${format === 'sage' ? 'SAGE100v7_BANQUE' : 'ecritures_BANQUE'}_${String(stmt.dossier_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.${format === 'sage' ? 'txt' : 'csv'}`;
+      a.download = `${format === 'sage' ? 'SAGE100i7_BANQUE' : 'ecritures_BANQUE'}_${String(stmt.dossier_name).replace(/[^a-zA-Z0-9_-]+/g, '_')}.${format === 'sage' ? 'txt' : 'csv'}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      this.notice = `Export banque ${format === 'sage' ? 'Sage Ligne 100 v7 (.txt · ANSI · JJMMAA)' : 'Excel / CSV'} téléchargé !`;
+      this.notice = `Export banque ${format === 'sage' ? 'Sage 100 i7 v8.01 (.txt · #VER 18 · ANSI)' : 'Excel / CSV'} téléchargé !`;
     } catch (e: any) {
       this.error = e?.message || 'Export impossible.';
     } finally {

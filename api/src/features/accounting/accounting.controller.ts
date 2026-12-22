@@ -86,6 +86,11 @@ export class AccountingController {
     return this.service.updateClientProfile(req, id, body);
   }
 
+  @Post('clients/bulk-delete')
+  async bulkDeleteClientProfiles(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.bulkDeleteClientProfiles(req, body?.ids);
+  }
+
   @Delete('clients/:id')
   async deleteClientProfile(@Req() req: TenantRequest, @Param('id') id: string) {
     return this.service.deleteClientProfile(req, id);
@@ -113,6 +118,11 @@ export class AccountingController {
     @Body() body: any,
   ) {
     return this.service.updateMissionLetter(req, id, body);
+  }
+
+  @Post('mission-letters/bulk-delete')
+  async bulkDeleteMissionLetters(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.bulkDeleteMissionLetters(req, body?.ids);
   }
 
   @Delete('mission-letters/:id')
@@ -166,7 +176,7 @@ export class AccountingController {
   @UseInterceptors(
     FilesInterceptor('files', 100, {
       limits: {
-        fileSize: 26214400,
+        fileSize: 104857600,
         files: 100,
       },
     }),
@@ -188,9 +198,19 @@ export class AccountingController {
     return this.service.updateFneInvoice(req, id, body);
   }
 
+  @Post('fne/batches/bulk-delete')
+  async bulkDeleteFneBatches(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.bulkDeleteFneBatches(req, body?.ids);
+  }
+
   @Delete('fne/batches/:id')
   async deleteFneBatch(@Req() req: TenantRequest, @Param('id') id: string) {
     return this.service.deleteFneBatch(req, id);
+  }
+
+  @Post('fne/invoices/bulk-delete')
+  async bulkDeleteFneInvoices(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.bulkDeleteFneInvoices(req, body?.ids);
   }
 
   @Delete('fne/invoices/:id')
@@ -221,10 +241,10 @@ export class AccountingController {
   async exportFneBatch(
     @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Query('format') format: string,
+    @Query() query: any,
     @Res() res: any,
   ) {
-    return this.service.exportFneBatch(req, id, format || 'csv', res);
+    return this.service.exportFneBatch(req, id, query?.format || 'csv', res, query);
   }
 
   @Post('fne/batches/:id/save-to-folder')
@@ -234,6 +254,24 @@ export class AccountingController {
     @Body() body: any,
   ) {
     return this.service.saveFneBatchToFolder(req, id, body);
+  }
+
+  @Post('fne/import-from-document/:docId')
+  async importFneFromDocument(
+    @Req() req: TenantRequest,
+    @Param('docId') docId: string,
+    @Body() body: any,
+  ) {
+    return this.service.importFneFromDocument(req, docId, body);
+  }
+
+  @Post('fne/import-from-folder/:folderId')
+  async importFneFromFolder(
+    @Req() req: TenantRequest,
+    @Param('folderId') folderId: string,
+    @Body() body: any,
+  ) {
+    return this.service.importFneFromFolder(req, folderId, body);
   }
 
   /* --- 3. Relevés Bancaires & Rapprochement --- */
@@ -285,6 +323,11 @@ export class AccountingController {
     return this.service.reconcileBankStatement(req, id, file);
   }
 
+  @Post('bank/statements/bulk-delete')
+  async bulkDeleteBankStatements(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.bulkDeleteBankStatements(req, body?.ids);
+  }
+
   @Delete('bank/statements/:id')
   async deleteBankStatement(@Req() req: TenantRequest, @Param('id') id: string) {
     return this.service.deleteBankStatement(req, id);
@@ -313,10 +356,10 @@ export class AccountingController {
   async exportBankStatement(
     @Req() req: TenantRequest,
     @Param('id') id: string,
-    @Query('format') format: string,
+    @Query() query: any,
     @Res() res: any,
   ) {
-    return this.service.exportBankStatement(req, id, format || 'csv', res);
+    return this.service.exportBankStatement(req, id, query?.format || 'csv', res, query);
   }
 
   @Post('bank/statements/:id/save-to-folder')
@@ -326,5 +369,14 @@ export class AccountingController {
     @Body() body: any,
   ) {
     return this.service.saveBankStatementToFolder(req, id, body);
+  }
+
+  @Post('bank/import-from-document/:docId')
+  async importBankFromDocument(
+    @Req() req: TenantRequest,
+    @Param('docId') docId: string,
+    @Body() body: any,
+  ) {
+    return this.service.importBankFromDocument(req, docId, body);
   }
 }

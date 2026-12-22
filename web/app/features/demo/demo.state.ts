@@ -149,13 +149,19 @@ export class DemoState {
   }
   isAppDomain(): boolean {
     if (typeof window === 'undefined') return false;
+    const path = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (path.startsWith('/depot/')) return false;
     const host = window.location.hostname.toLowerCase();
     if (host === 'app.koradesk.net') return true;
-    const path = window.location.pathname.replace(/\/+$/, '') || '/';
     return this.isClientSubdomain() && !path.startsWith('/site');
+  }
+  isPublicDeposit(): boolean {
+    if (typeof window === 'undefined') return false;
+    return /^\/depot\/[A-Za-z0-9_-]+/.test(window.location.pathname);
   }
   isPublicSite(): boolean {
     if (typeof window === 'undefined') return false;
+    if (this.isPublicDeposit()) return false;
     const path = window.location.pathname.replace(/\/+$/, '') || '/';
     const hash = window.location.hash;
     if (path.startsWith('/site') || hash.startsWith('#site/') || hash === '#site') return true;

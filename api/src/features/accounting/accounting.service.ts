@@ -22,6 +22,7 @@ import {
   MissionLetterMedia,
   normalizeBrandHex,
   normalizeNcc,
+  padSageAccount,
   parseBankStatementCsv,
   parseBankStatementText,
   parseFneInvoiceText,
@@ -61,9 +62,48 @@ function toSageDate(isoDate: string | undefined | null): string {
 
 function toSagePiece(invoiceNumber: string | undefined | null): string {
   const clean = toSageText(invoiceNumber, 30).replace(/\s+/g, '');
-  if (clean.length <= 13) return clean;
-  // Keep NCC prefix + last digits so piece stays <= 13 chars (Sage 100 v7 limit)
-  return clean.slice(-13);
+  if (clean.length <= 17) return clean;
+  // Keep trailing digits so numFacture stays <= 17 chars (Sage 100 i7 v8.01 limit)
+  return clean.slice(-17);
+}
+
+type SageExportOptions = {
+  journalPurchase: string;
+  journalSale: string;
+  journalBank: string;
+  accountLength: number;
+  supplierAccount: string;
+  clientAccount: string;
+  tvaDeductibleAccount: string;
+  tvaCollectedAccount: string;
+  includeTiers: boolean;
+};
+
+function parseSageExportOptions(raw?: any): SageExportOptions {
+  const accountLength = Math.max(5, Math.min(10, Number(raw?.accountLength) || 7));
+  const cleanCode = (val: any, fallback: string, maxLen = 6) => {
+    const s = toSageText(val, maxLen).replace(/\s+/g, '').toUpperCase();
+    return s || fallback;
+  };
+  const cleanAcct = (val: any, fallback: string) => {
+    const s = toSageText(val, 13).replace(/\s+/g, '');
+    return padSageAccount(s || fallback, accountLength);
+  };
+  const includeTiers =
+    raw?.includeTiers === false || raw?.includeTiers === '0' || raw?.includeTiers === 'false'
+      ? false
+      : true;
+  return {
+    journalPurchase: cleanCode(raw?.journalPurchase, 'ACH', 6),
+    journalSale: cleanCode(raw?.journalSale, 'VTE', 6),
+    journalBank: cleanCode(raw?.journalBank, 'BQE', 6),
+    accountLength,
+    supplierAccount: cleanAcct(raw?.supplierAccount, '4011000'),
+    clientAccount: cleanAcct(raw?.clientAccount, '4111000'),
+    tvaDeductibleAccount: cleanAcct(raw?.tvaDeductibleAccount, '4452000'),
+    tvaCollectedAccount: cleanAcct(raw?.tvaCollectedAccount, '4431000'),
+    includeTiers,
+  };
 }
 
 @Injectable()
@@ -1118,11 +1158,48 @@ export class AccountingService {
     // Parse all supported DGI FNE formats (PDF, ZIP archives, Excel .xlsx/.xls, CSV, JSON, XML)
     const validFiles = files.filter((f) => f?.buffer?.length);
     const rawParsed: any[] = [];
+    const skippedFiles: Array<{ filename: string; reason: string }> = [];
+    for (const f of files) {
+      if (!f?.buffer?.length) {
+        skippedFiles.push({
+          filename: String(f?.originalname || 'fichier'),
+          reason: 'Fichier vide (0 octet).',
+        });
+      }
+    }
     const CONCURRENCY = 8;
     for (let i = 0; i < validFiles.length; i += CONCURRENCY) {
       const slice = validFiles.slice(i, i + CONCURRENCY);
       const chunkResults = await Promise.all(
-        slice.map((file) => parseFneUploadedFile(file, dossierNcc, pdfParse)),
+        slice.map(async (file) => {
+          const fname = String(file?.originalname || 'fichier');
+          try {
+            const list = await parseFneUploadedFile(file, dossierNcc, pdfParse);
+            if (!Array.isArray(list) || !list.length) {
+              skippedFiles.push({
+                filename: fname,
+                reason:
+                  /\.zip$/i.test(fname)
+                    ? 'Archive ZIP vide ou ne contenant aucune facture FNE exploitable.'
+                    : /\.pdf$/i.test(fname)
+                      ? 'PDF sans texte exploitable (scan image ou document non reconnu comme facture FNE DGI).'
+                      : 'Aucune ligne de facture FNE valide détectée (vérifiez les colonnes ou le format).',
+              });
+              return [];
+            }
+            return list;
+          } catch (err: any) {
+            const msg = String(err?.message || 'Erreur de lecture');
+            let reason = msg;
+            if (/corrupted|end of central directory|encrypted/i.test(msg)) {
+              reason = 'Archive ZIP corrompue ou protégée par mot de passe.';
+            } else if (/invalid pdf|password|xref/i.test(msg)) {
+              reason = 'PDF corrompu ou protégé par mot de passe.';
+            }
+            skippedFiles.push({ filename: fname, reason: reason.slice(0, 180) });
+            return [];
+          }
+        }),
       );
       for (const list of chunkResults) {
         if (Array.isArray(list) && list.length) {
@@ -1132,8 +1209,14 @@ export class AccountingService {
     }
 
     if (!rawParsed.length) {
+      const details = skippedFiles
+        .slice(0, 5)
+        .map((s) => `« ${s.filename} » : ${s.reason}`)
+        .join(' | ');
       throw new BadRequestException(
-        'Aucune facture FNE exploitable détectée dans les fichiers importés (formats supportés : PDF, ZIP, Excel .xlsx/.xls, CSV, JSON, XML).',
+        details
+          ? `Aucune facture FNE exploitable extraite. Détails : ${details}`
+          : 'Aucune facture FNE exploitable détectée dans les fichiers importés (formats supportés : PDF, ZIP, Excel .xlsx/.xls, CSV, JSON, XML).',
       );
     }
 
@@ -1258,7 +1341,14 @@ export class AccountingService {
       }
 
       await client.query('COMMIT');
-      return { batch, chunk_count: parsedList.length };
+      return {
+        batch,
+        chunk_count: parsedList.length,
+        imported: parsedList.length,
+        duplicates: duplicatesCount,
+        alerts: alertsCount,
+        skipped_files: skippedFiles,
+      };
     } catch (e) {
       await client.query('ROLLBACK');
       throw e;
@@ -1286,6 +1376,206 @@ export class AccountingService {
     );
     if (!res.rowCount) throw new NotFoundException('Facture FNE introuvable');
     return res.rows[0];
+  }
+
+  async importFneFromDocument(req: TenantRequest, docId: string, body?: any) {
+    staff(req.context);
+    const file = await this.documents.readFileForTenant(req, docId);
+    const dossierName = optText(body?.dossier_name, 140) || file.client_name || file.folder_name || 'Dossier Client';
+    let dossierNcc = optText(body?.dossier_ncc, 32);
+    if (!dossierNcc && dossierName) {
+      const prof = await this.db.query(
+        `SELECT client_ncc FROM accounting_client_profiles
+         WHERE organisation_id = $1 AND LOWER(client_name) = LOWER($2)
+         LIMIT 1`,
+        [req.context.organisationId, dossierName],
+      );
+      dossierNcc = prof.rows[0]?.client_ncc || '';
+    }
+    const syntheticFile = {
+      originalname: file.filename,
+      mimetype: file.mime_type,
+      buffer: file.data,
+      size: file.data.length,
+    };
+    const result = await this.importFneInvoices(
+      req,
+      { dossier_name: dossierName, dossier_ncc: dossierNcc },
+      [syntheticFile],
+    );
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'fne.import_from_document',
+      entityType: 'document_file',
+      entityId: file.id,
+      summary: `Traitement FNE lancé depuis le dossier « ${file.folder_name} » (${file.filename})`,
+      details: { folder_id: file.folder_id, root_folder_id: file.root_folder_id, batch_id: result?.batch?.id },
+    });
+    return result;
+  }
+
+  async importBankFromDocument(req: TenantRequest, docId: string, body?: any) {
+    staff(req.context);
+    const file = await this.documents.readFileForTenant(req, docId);
+    const dossierName = optText(body?.dossier_name, 140) || file.client_name || file.folder_name || 'Dossier Client Banque';
+    const syntheticFile = {
+      originalname: file.filename,
+      mimetype: file.mime_type,
+      buffer: file.data,
+      size: file.data.length,
+    };
+    const result = await this.importBankStatement(
+      req,
+      { dossier_name: dossierName },
+      syntheticFile,
+    );
+    await this.audit?.log({
+      organisationId: req.context.organisationId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'bank.import_from_document',
+      entityType: 'document_file',
+      entityId: file.id,
+      summary: `Traitement bancaire lancé depuis le dossier « ${file.folder_name} » (${file.filename})`,
+      details: { folder_id: file.folder_id, root_folder_id: file.root_folder_id, statement_id: result?.id },
+    });
+    return result;
+  }
+
+  async importFneFromFolder(req: TenantRequest, folderId: string, body?: any) {
+    staff(req.context);
+    const orgId = req.context.organisationId;
+    const periodLabel = body?.period_label ? String(body.period_label).trim() : '';
+    const onlyPending = body?.only_pending === true || body?.only_pending === '1';
+
+    const refData = await this.documents.listFolderFileRefsForImport(req, folderId, {
+      period_label: periodLabel || undefined,
+      only_pending: onlyPending,
+    });
+    const folder = refData.folder;
+    const fneFileRegex = /\.(pdf|zip|xlsx|xls|csv|json|xml|txt)$/i;
+    const compatible = refData.files.filter((f: any) => fneFileRegex.test(String(f.filename || '')));
+    const incompatible = refData.files.filter((f: any) => !fneFileRegex.test(String(f.filename || '')));
+
+    if (!compatible.length) {
+      const scopeTxt = periodLabel ? ` pour la période ${periodLabel}` : '';
+      const pendingTxt = onlyPending ? ' avec le statut « À vérifier »' : '';
+      throw new BadRequestException(
+        `Aucun fichier FNE compatible (PDF, ZIP, Excel, CSV, JSON, XML) trouvé dans « ${folder.name} »${scopeTxt}${pendingTxt}.`,
+      );
+    }
+
+    const baseName = optText(body?.dossier_name, 120) || folder.client_name || folder.name || 'Dossier Client';
+    const dossierName = periodLabel ? `${baseName} (${periodLabel})` : baseName;
+    let dossierNcc = optText(body?.dossier_ncc, 32);
+    if (!dossierNcc && baseName) {
+      const prof = await this.db.query(
+        `SELECT client_ncc FROM accounting_client_profiles
+         WHERE organisation_id = $1 AND LOWER(client_name) = LOWER($2)
+         LIMIT 1`,
+        [orgId, baseName],
+      );
+      dossierNcc = prof.rows[0]?.client_ncc || '';
+    }
+
+    const skippedFiles: Array<{ filename: string; reason: string }> = incompatible.map((f: any) => ({
+      filename: String(f.filename || 'fichier'),
+      reason: 'Format non pris en charge pour FNE (formats acceptés : PDF, ZIP, Excel, CSV, JSON, XML).',
+    }));
+
+    let consolidatedBatch: any = null;
+    let totalImported = 0;
+    let totalDuplicates = 0;
+    let totalAlerts = 0;
+    const okFileIds: string[] = [];
+
+    // Stream in small chunks of 10 files from Postgres to keep RAM usage low even for 3,000+ PDFs
+    const CHUNK = 10;
+    for (let i = 0; i < compatible.length; i += CHUNK) {
+      const sliceRefs = compatible.slice(i, i + CHUNK);
+      const rows = await this.documents.readFilesBatchForOrg(
+        orgId,
+        sliceRefs.map((r: any) => r.id),
+      );
+      if (!rows.length) continue;
+
+      const syntheticFiles = rows.map((r: any) => ({
+        originalname: r.filename,
+        mimetype: r.mime_type,
+        buffer: r.data,
+        size: r.size_bytes,
+      }));
+      try {
+        const res = await this.importFneInvoices(
+          req,
+          {
+            dossier_name: dossierName,
+            dossier_ncc: dossierNcc,
+            batch_id: consolidatedBatch?.id || undefined,
+          },
+          syntheticFiles,
+        );
+        consolidatedBatch = res.batch;
+        totalImported += res.imported || 0;
+        totalDuplicates += res.duplicates || 0;
+        totalAlerts += res.alerts || 0;
+        const skippedSet = new Set((res.skipped_files || []).map((s: any) => s.filename));
+        for (const s of res.skipped_files || []) {
+          skippedFiles.push(s);
+        }
+        for (const r of rows) {
+          if (!skippedSet.has(r.filename)) okFileIds.push(r.id);
+        }
+      } catch (err: any) {
+        const msg = String(err?.message || 'Erreur lors de l’extraction du paquet.');
+        for (const r of rows) {
+          skippedFiles.push({ filename: r.filename, reason: msg.slice(0, 180) });
+        }
+      }
+    }
+
+    if (!consolidatedBatch) {
+      const preview = skippedFiles
+        .slice(0, 5)
+        .map((s) => `« ${s.filename} » : ${s.reason}`)
+        .join(' | ');
+      throw new BadRequestException(
+        `Aucune facture FNE valide n’a pu être extraite des ${compatible.length} fichier(s) du dossier. Détails : ${preview}`,
+      );
+    }
+
+    if (okFileIds.length) {
+      await this.documents.markFilesReviewStatus(orgId, okFileIds, 'validated');
+    }
+
+    await this.audit?.log({
+      organisationId: orgId,
+      actorId: req.context.userId,
+      module: 'cabinet',
+      action: 'fne.import_from_folder',
+      entityType: 'document_folder',
+      entityId: folder.id,
+      summary: `Traitement massif FNE du dossier « ${folder.name} »${periodLabel ? ' (' + periodLabel + ')' : ''} : ${totalImported} facture(s) extraites depuis ${okFileIds.length}/${compatible.length} fichier(s)`,
+      details: {
+        folder_id: folder.id,
+        root_folder_id: folder.root_folder_id,
+        batch_id: consolidatedBatch.id,
+        skipped_count: skippedFiles.length,
+      },
+    });
+
+    return {
+      batch: consolidatedBatch,
+      files_scanned: compatible.length,
+      files_processed: okFileIds.length,
+      invoices_imported: totalImported,
+      duplicates_count: totalDuplicates,
+      alerts_count: totalAlerts,
+      skipped_files: skippedFiles.slice(0, 100),
+      skipped_total: skippedFiles.length,
+    };
   }
 
   async deleteFneBatch(req: TenantRequest, batchId: string) {
@@ -1332,10 +1622,177 @@ export class AccountingService {
     return { ok: true, batch: updatedBatch.rows[0] || null };
   }
 
+  private parseUuidIds(rawIds: unknown, label: string): string[] {
+    if (!Array.isArray(rawIds) || !rawIds.length) {
+      throw new BadRequestException(`Sélectionnez au moins un élément (${label}) à supprimer.`);
+    }
+    const clean = Array.from(
+      new Set(
+        rawIds
+          .slice(0, 500)
+          .map((v) => {
+            try {
+              return id(String(v));
+            } catch {
+              return null;
+            }
+          })
+          .filter((v): v is string => !!v),
+      ),
+    );
+    if (!clean.length) {
+      throw new BadRequestException('Identifiants invalides.');
+    }
+    return clean;
+  }
+
+  async bulkDeleteMissionLetters(req: TenantRequest, rawIds: unknown) {
+    manager(req.context);
+    const ids = this.parseUuidIds(rawIds, 'lettre de mission');
+    const orgId = req.context.organisationId;
+    const res = await this.db.query(
+      'DELETE FROM mission_letters WHERE organisation_id=$1 AND id = ANY($2::uuid[]) RETURNING id, reference',
+      [orgId, ids],
+    );
+    if (res.rowCount) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'cabinet',
+        action: 'mission_letter.bulk_delete',
+        entityType: 'mission_letter',
+        entityId: res.rows[0].id,
+        summary: `Suppression groupée de ${res.rowCount} lettre(s) de mission`,
+        details: { count: res.rowCount },
+      });
+    }
+    return { ok: true, deleted: res.rowCount || 0 };
+  }
+
+  async bulkDeleteClientProfiles(req: TenantRequest, rawIds: unknown) {
+    manager(req.context);
+    const ids = this.parseUuidIds(rawIds, 'profil client');
+    const orgId = req.context.organisationId;
+    const res = await this.db.query(
+      'DELETE FROM accounting_client_profiles WHERE organisation_id=$1 AND id = ANY($2::uuid[]) RETURNING id, client_name',
+      [orgId, ids],
+    );
+    if (res.rowCount) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'cabinet',
+        action: 'client_profile.bulk_delete',
+        entityType: 'accounting_client_profile',
+        entityId: res.rows[0].id,
+        summary: `Suppression groupée de ${res.rowCount} profil(s) client(s)`,
+        details: { count: res.rowCount },
+      });
+    }
+    return { ok: true, deleted: res.rowCount || 0 };
+  }
+
+  async bulkDeleteFneBatches(req: TenantRequest, rawIds: unknown) {
+    manager(req.context);
+    const ids = this.parseUuidIds(rawIds, 'lot FNE');
+    const orgId = req.context.organisationId;
+    const res = await this.db.query(
+      'DELETE FROM accounting_fne_batches WHERE organisation_id=$1 AND id = ANY($2::uuid[]) RETURNING id, dossier_name',
+      [orgId, ids],
+    );
+    if (res.rowCount) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'cabinet',
+        action: 'fne_batch.bulk_delete',
+        entityType: 'accounting_fne_batch',
+        entityId: res.rows[0].id,
+        summary: `Suppression groupée de ${res.rowCount} lot(s) FNE`,
+        details: { count: res.rowCount },
+      });
+    }
+    return { ok: true, deleted: res.rowCount || 0 };
+  }
+
+  async bulkDeleteFneInvoices(req: TenantRequest, rawIds: unknown) {
+    manager(req.context);
+    const ids = this.parseUuidIds(rawIds, 'facture FNE');
+    const orgId = req.context.organisationId;
+    const del = await this.db.query(
+      'DELETE FROM accounting_fne_invoices WHERE organisation_id=$1 AND id = ANY($2::uuid[]) RETURNING id, batch_id',
+      [orgId, ids],
+    );
+    const batchIds = Array.from(new Set(del.rows.map((r: any) => r.batch_id).filter(Boolean)));
+    let lastBatch: any = null;
+    for (const batchId of batchIds) {
+      const upd = await this.db.query(
+        `UPDATE accounting_fne_batches b
+         SET invoice_count = stats.cnt,
+             total_ht = stats.sum_ht,
+             total_tva = stats.sum_tva,
+             total_ttc = stats.sum_ttc,
+             duplicates_count = stats.dup_cnt,
+             alerts_count = stats.alert_cnt
+         FROM (
+           SELECT COUNT(*)::int AS cnt,
+                  COALESCE(SUM(CASE WHEN is_duplicate THEN 0 ELSE total_ht END), 0) AS sum_ht,
+                  COALESCE(SUM(CASE WHEN is_duplicate THEN 0 ELSE total_tva END), 0) AS sum_tva,
+                  COALESCE(SUM(CASE WHEN is_duplicate THEN 0 ELSE total_ttc END), 0) AS sum_ttc,
+                  COUNT(*) FILTER (WHERE is_duplicate)::int AS dup_cnt,
+                  COUNT(*) FILTER (WHERE is_asset_alert OR NOT arithmetic_ok)::int AS alert_cnt
+           FROM accounting_fne_invoices
+           WHERE batch_id=$1 AND organisation_id=$2
+         ) stats
+         WHERE b.id=$1 AND b.organisation_id=$2
+         RETURNING b.*`,
+        [batchId, orgId],
+      );
+      if (upd.rows[0]) lastBatch = upd.rows[0];
+    }
+    if (del.rowCount) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'cabinet',
+        action: 'fne_invoice.bulk_delete',
+        entityType: 'accounting_fne_invoice',
+        entityId: del.rows[0].id,
+        summary: `Suppression groupée de ${del.rowCount} facture(s) FNE`,
+        details: { count: del.rowCount },
+      });
+    }
+    return { ok: true, deleted: del.rowCount || 0, batch: lastBatch };
+  }
+
+  async bulkDeleteBankStatements(req: TenantRequest, rawIds: unknown) {
+    manager(req.context);
+    const ids = this.parseUuidIds(rawIds, 'relevé bancaire');
+    const orgId = req.context.organisationId;
+    const res = await this.db.query(
+      'DELETE FROM accounting_bank_statements WHERE organisation_id=$1 AND id = ANY($2::uuid[]) RETURNING id, dossier_name',
+      [orgId, ids],
+    );
+    if (res.rowCount) {
+      await this.audit?.log({
+        organisationId: orgId,
+        actorId: req.context.userId,
+        module: 'cabinet',
+        action: 'bank_statement.bulk_delete',
+        entityType: 'accounting_bank_statement',
+        entityId: res.rows[0].id,
+        summary: `Suppression groupée de ${res.rowCount} relevé(s) bancaire(s)`,
+        details: { count: res.rowCount },
+      });
+    }
+    return { ok: true, deleted: res.rowCount || 0 };
+  }
+
   private async generateFneExportArtifact(
     req: TenantRequest,
     batchId: string,
     format: 'sage' | 'csv',
+    rawOpts?: any,
   ): Promise<{ buffer: Buffer; filename: string; mimeType: string; dossierName: string; count: number }> {
     staff(req.context);
     const bid = id(batchId);
@@ -1357,6 +1814,7 @@ export class AccountingService {
     ).rows;
 
     const isSage = format === 'sage';
+    const opts = parseSageExportOptions(rawOpts);
     const todayIso = new Date().toISOString().slice(0, 10);
     const todaySage = toSageDate(todayIso);
     const sep = ';';
@@ -1382,7 +1840,6 @@ export class AccountingService {
       compteGen: string,
       compteGenContrepartie: string,
       compteTiers: string,
-      compteTiersContrepartie: string,
       rawLabel: string,
       debit: number,
       credit: number,
@@ -1392,17 +1849,20 @@ export class AccountingService {
         const isDebit = debit > 0;
         const amount = isDebit ? debit : credit;
         if (amount <= 0) return;
+        const sageDate = toSageDate(isoDate) || todaySage;
         sageEntries.push({
           journal: toSageText(journal, 6).toUpperCase(),
-          datePiece: toSageDate(isoDate) || todaySage,
-          dateSaisie: todaySage,
+          datePiece: sageDate,
+          dateSaisie: sageDate,
           numPiece: pieceSeq,
           numFacture: toSagePiece(pieceFne),
           reference: '',
-          compteGeneral: toSageText(compteGen, 13),
-          compteGeneralContrepartie: toSageText(compteGenContrepartie, 13),
-          compteTiers: toSageText(compteTiers, 17),
-          compteTiersContrepartie: toSageText(compteTiersContrepartie, 17),
+          compteGeneral: padSageAccount(compteGen, opts.accountLength),
+          compteGeneralContrepartie: compteGenContrepartie
+            ? padSageAccount(compteGenContrepartie, opts.accountLength)
+            : '',
+          compteTiers: opts.includeTiers ? toSageText(compteTiers, 17) : '',
+          compteTiersContrepartie: '',
           libelle: toSageText(rawLabel, 35),
           sens: isDebit ? 0 : 1,
           montant: amount,
@@ -1413,7 +1873,7 @@ export class AccountingService {
         rows.push([
           journal,
           dateFr,
-          compteGen,
+          padSageAccount(compteGen, opts.accountLength),
           compteTiers,
           pieceFne,
           rawLabel,
@@ -1428,29 +1888,39 @@ export class AccountingService {
     for (const inv of invoices) {
       const pieceSeq = String(pieceCounter++);
       const partyName = inv.direction === 'sale' ? inv.client_name : inv.supplier_name;
-      const label = `${inv.direction === 'sale' ? 'VTE' : 'ACH'} ${partyName}`.trim();
-      const ht = Number(inv.total_ht) || 0;
-      const tva = Number(inv.total_tva) || 0;
-      const ttc = Number(inv.total_ttc) || 0;
+      const label = `${partyName || (inv.direction === 'sale' ? 'VTE' : 'ACH')}${inv.invoice_number ? '/' + toSagePiece(inv.invoice_number) : ''}`.trim();
+      const ht = Math.round(Number(inv.total_ht) || 0);
+      const tva = Math.round(Number(inv.total_tva) || 0);
+      const ttc = Math.round(Number(inv.total_ttc) || 0) || ht + tva;
       const tvaCode = Number(inv.tva_rate) > 0 ? 'TVA18' : 'EXO';
       const rawJrn = String(inv.journal_code || '').toUpperCase();
       const journalCode =
-        rawJrn === 'AC' ? 'ACHT' : rawJrn === 'VE' ? 'VTES' : rawJrn || (inv.direction === 'sale' ? 'VTES' : 'ACHT');
+        inv.direction === 'sale'
+          ? rawJrn && rawJrn !== 'VTES' && rawJrn !== 'VE'
+            ? rawJrn
+            : opts.journalSale
+          : rawJrn && rawJrn !== 'ACHT' && rawJrn !== 'AC'
+            ? rawJrn
+            : opts.journalPurchase;
 
       if (inv.direction === 'purchase') {
-        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '401100', '', inv.third_party_account, '', label, 0, ttc, tvaCode);
-        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, inv.account_code, '401100', '', inv.third_party_account, label, ht, 0, tvaCode);
+        // Ordre strict Sage 100 i7 v8.01 : 1) Charge (D, contrepartie vide) -> 2) TVA (D, contrepartie charge) -> 3) Fournisseur (C, contrepartie charge, tiers)
+        const chargeAccount = padSageAccount(inv.account_code || '601100', opts.accountLength);
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, chargeAccount, '', '', label, ht, 0, tvaCode);
         if (tva > 0) {
-          pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '445200', '401100', '', inv.third_party_account, `TVA ${label}`, tva, 0, tvaCode);
+          pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, opts.tvaDeductibleAccount, chargeAccount, '', label, tva, 0, tvaCode);
         }
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, opts.supplierAccount, chargeAccount, inv.third_party_account || '', label, 0, ttc, tvaCode);
       } else {
-        const saleAccount =
-          inv.account_code === '701100' && Number(inv.tva_rate) === 0 ? '701101' : inv.account_code;
-        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '411100', '', inv.third_party_account, '', label, ttc, 0, tvaCode);
-        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, saleAccount, '411100', '', inv.third_party_account, label, 0, ht, tvaCode);
+        // Ordre strict Sage 100 i7 v8.01 : 1) Produit (C, contrepartie vide) -> 2) TVA (C, contrepartie produit) -> 3) Client (D, contrepartie produit, tiers)
+        const baseSaleAccount =
+          inv.account_code === '701100' && Number(inv.tva_rate) === 0 ? '701101' : inv.account_code || '701100';
+        const prodAccount = padSageAccount(baseSaleAccount, opts.accountLength);
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, prodAccount, '', '', label, 0, ht, tvaCode);
         if (tva > 0) {
-          pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, '443100', '411100', '', inv.third_party_account, `TVA ${label}`, 0, tva, tvaCode);
+          pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, opts.tvaCollectedAccount, prodAccount, '', label, 0, tva, tvaCode);
         }
+        pushLine(journalCode, inv.invoice_date, pieceSeq, inv.invoice_number, opts.clientAccount, prodAccount, inv.third_party_account || '', label, ttc, 0, tvaCode);
       }
     }
 
@@ -1458,7 +1928,7 @@ export class AccountingService {
     if (isSage) {
       return {
         buffer: buildSageFormatFile(sageEntries),
-        filename: `SAGE100v7_FNE_${safeName}.txt`,
+        filename: `SAGE100i7_FNE_${safeName}.txt`,
         mimeType: 'text/plain',
         dossierName: batch.dossier_name || 'Lot FNE',
         count: invoices.length,
@@ -1479,9 +1949,9 @@ export class AccountingService {
     };
   }
 
-  async exportFneBatch(req: TenantRequest, batchId: string, format: string, res: any) {
+  async exportFneBatch(req: TenantRequest, batchId: string, format: string, res: any, query?: any) {
     const mode: 'sage' | 'csv' = format === 'sage' ? 'sage' : 'csv';
-    const art = await this.generateFneExportArtifact(req, batchId, mode);
+    const art = await this.generateFneExportArtifact(req, batchId, mode, query);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader(
       'Content-Type',
@@ -1845,11 +2315,13 @@ export class AccountingService {
     req: TenantRequest,
     statementId: string,
     format: 'sage' | 'csv',
+    rawOpts?: any,
   ): Promise<{ buffer: Buffer; filename: string; mimeType: string; dossierName: string; count: number }> {
     staff(req.context);
     const stmt = await this.getBankStatement(req, statementId);
     const ops = Array.isArray(stmt.operations) ? stmt.operations : [];
     const isSage = format === 'sage';
+    const opts = parseSageExportOptions(rawOpts);
     const todaySage = toSageDate(new Date().toISOString().slice(0, 10));
     const sep = ';';
     const headers = [
@@ -1864,7 +2336,7 @@ export class AccountingService {
     ];
     const rows: string[][] = [];
     const sageEntries: SageMecgEntry[] = [];
-    const bankLedgerAccount = suggestBankLedgerAccount(stmt.bank_name);
+    const bankLedgerAccount = padSageAccount(suggestBankLedgerAccount(stmt.bank_name), opts.accountLength);
     const pushBankLine = (
       pieceSeq: string,
       isoDate: string,
@@ -1880,15 +2352,18 @@ export class AccountingService {
         const isDebit = debit > 0;
         const amount = isDebit ? debit : credit;
         if (amount <= 0) return;
+        const sageDate = toSageDate(isoDate) || todaySage;
         sageEntries.push({
-          journal: 'BQUE',
-          datePiece: toSageDate(isoDate) || todaySage,
-          dateSaisie: todaySage,
+          journal: opts.journalBank,
+          datePiece: sageDate,
+          dateSaisie: sageDate,
           numPiece: pieceSeq,
           numFacture: toSagePiece(chq || ref),
-          reference: toSageText(ref, 17),
-          compteGeneral: toSageText(compte, 13),
-          compteGeneralContrepartie: toSageText(contrepartie, 13),
+          reference: '',
+          compteGeneral: padSageAccount(compte, opts.accountLength),
+          compteGeneralContrepartie: contrepartie
+            ? padSageAccount(contrepartie, opts.accountLength)
+            : '',
           compteTiers: '',
           compteTiersContrepartie: '',
           libelle: toSageText(rawLabel, 35),
@@ -1898,15 +2373,24 @@ export class AccountingService {
         });
       } else {
         const dateFr = isoDate ? String(isoDate).split('-').reverse().join('/') : '';
-        rows.push(['BQUE', dateFr, compte, ref, chq, rawLabel.slice(0, 60), String(debit), String(credit)]);
+        rows.push([
+          opts.journalBank,
+          dateFr,
+          padSageAccount(compte, opts.accountLength),
+          ref,
+          chq,
+          rawLabel.slice(0, 60),
+          String(debit),
+          String(credit),
+        ]);
       }
     };
 
     let pieceCounter = 1;
     for (const op of ops) {
       const pieceSeq = String(pieceCounter++);
-      const debit = Number(op.debit) || 0;
-      const credit = Number(op.credit) || 0;
+      const debit = Math.round(Number(op.debit) || 0);
+      const credit = Math.round(Number(op.credit) || 0);
       const label = String(op.description || '');
       const ref = String(op.reference || '');
       const chq = String(op.cheque_number || '');
@@ -1915,17 +2399,17 @@ export class AccountingService {
         rawAccount === '631000'
           ? '631800'
           : rawAccount === '401000'
-            ? '401100'
+            ? opts.supplierAccount
             : rawAccount === '411000'
-              ? '411100'
+              ? opts.clientAccount
               : rawAccount;
       if (debit > 0) {
-        const target = mappedAccount || '401100';
-        pushBankLine(pieceSeq, op.date, target, bankLedgerAccount, ref, chq, label, debit, 0);
+        const target = padSageAccount(mappedAccount || opts.supplierAccount, opts.accountLength);
+        pushBankLine(pieceSeq, op.date, target, '', ref, chq, label, debit, 0);
         pushBankLine(pieceSeq, op.date, bankLedgerAccount, target, ref, chq, label, 0, debit);
       } else if (credit > 0) {
-        const target = mappedAccount || '411100';
-        pushBankLine(pieceSeq, op.date, bankLedgerAccount, target, ref, chq, label, credit, 0);
+        const target = padSageAccount(mappedAccount || opts.clientAccount, opts.accountLength);
+        pushBankLine(pieceSeq, op.date, bankLedgerAccount, '', ref, chq, label, credit, 0);
         pushBankLine(pieceSeq, op.date, target, bankLedgerAccount, ref, chq, label, 0, credit);
       }
     }
@@ -1934,7 +2418,7 @@ export class AccountingService {
     if (isSage) {
       return {
         buffer: buildSageFormatFile(sageEntries),
-        filename: `SAGE100v7_BANQUE_${safeName}.txt`,
+        filename: `SAGE100i7_BANQUE_${safeName}.txt`,
         mimeType: 'text/plain',
         dossierName: stmt.dossier_name || 'Relevé Bancaire',
         count: ops.length,
@@ -1955,9 +2439,9 @@ export class AccountingService {
     };
   }
 
-  async exportBankStatement(req: TenantRequest, statementId: string, format: string, res: any) {
+  async exportBankStatement(req: TenantRequest, statementId: string, format: string, res: any, query?: any) {
     const mode: 'sage' | 'csv' = format === 'sage' ? 'sage' : 'csv';
-    const art = await this.generateBankExportArtifact(req, statementId, mode);
+    const art = await this.generateBankExportArtifact(req, statementId, mode, query);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader(
       'Content-Type',

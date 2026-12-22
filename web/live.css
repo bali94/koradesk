@@ -1954,6 +1954,237 @@
   color: #475569;
 }
 
+/* ============================================================================
+   Dossiers avancés : Période, Aperçu PDF/Image, Liens de dépôt & Portail client
+   ============================================================================ */
+.doc-period-input {
+  width: 132px !important;
+  padding: 4px 7px !important;
+  font-size: 12px !important;
+  border-radius: 7px !important;
+  border: 1px solid #cbd5e1 !important;
+  background: #f8fafc !important;
+  color: #0f2942 !important;
+}
+.portal-tag {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border: 1px solid #a7f3d0;
+}
+.doc-preview-modal {
+  width: 920px !important;
+  max-width: 96vw !important;
+  max-height: 92vh !important;
+  display: flex;
+  flex-direction: column;
+}
+.doc-preview-body {
+  flex: 1;
+  min-height: 460px;
+  max-height: 75vh;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.doc-preview-iframe {
+  width: 100%;
+  height: 74vh;
+  border: none;
+  border-radius: 9px;
+  background: #ffffff;
+}
+.doc-preview-image {
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+  display: block;
+}
+.doc-preview-text {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #ffffff;
+  color: #0f172a;
+}
+.deposit-links-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.deposit-link-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #ffffff;
+  flex-wrap: wrap;
+}
+.deposit-link-card.is-inactive {
+  opacity: 0.7;
+  background: #f8fafc;
+}
+
+/* Portail public de dépôt client (/depot/:token) */
+.deposit-portal-shell {
+  min-height: 100vh;
+  background: linear-gradient(155deg, #f0f9ff 0%, #e0f2fe 50%, #f8fafc 100%);
+  padding: 36px 16px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+}
+.deposit-portal-card {
+  width: 100%;
+  max-width: 620px;
+  background: #ffffff;
+  border: 1px solid #bae6fd;
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 22px 60px -28px rgba(14, 165, 233, 0.35);
+}
+.deposit-portal-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid #e2e8f0;
+  margin-bottom: 16px;
+}
+.deposit-portal-logo {
+  height: 48px;
+  max-width: 130px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.deposit-portal-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: #0ea5e9;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 800;
+}
+.deposit-portal-cabinet {
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f2942;
+}
+.deposit-portal-sub {
+  font-size: 12.5px;
+  color: #64748b;
+}
+.deposit-portal-instructions {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f0f9ff;
+  border-left: 3px solid #0ea5e9;
+  font-size: 13px;
+  color: #0f2942;
+}
+.deposit-files-list {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.deposit-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  font-size: 12.5px;
+}
+.deposit-portal-success {
+  margin-top: 16px;
+  padding: 22px 16px;
+  text-align: center;
+  border-radius: 12px;
+  background: #ecfdf5;
+  border: 1px solid #86efac;
+  color: #065f46;
+}
+.deposit-portal-footer {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+}
+.deposit-warnings-box {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  font-size: 12.5px;
+}
+.deposit-warnings-box ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+.deposit-warnings-box li {
+  margin: 3px 0;
+}
+
+/* ============================================================================
+   Sélection multiple & barre de suppression groupée (Dossiers & Cabinet)
+   ============================================================================ */
+.kora-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 13px;
+}
+.kora-row-check {
+  width: 16px !important;
+  height: 16px !important;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #0284c7;
+  vertical-align: middle;
+}
+tr.row-selected,
+.subfolder-card.row-selected {
+  background: #eff6ff !important;
+  border-color: #60a5fa !important;
+}
+
+
 
 
 

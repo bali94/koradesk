@@ -1,10 +1,12 @@
-@if (vm.isPublicSite()) {
+@if (vm.isPublicDeposit()) {
+  <kora-public-deposit />
+} @else if (vm.isPublicSite()) {
   <kora-public-site />
 } @else if (vm.localWorkspace) {
   <kora-live />
 } @else {
   <kora-landing />
 }
-@if (!vm.localWorkspace && !vm.isPublicSite()) {
+@if (!vm.localWorkspace && !vm.isPublicSite() && !vm.isPublicDeposit()) {
   <kora-demo-dialogs />
 }

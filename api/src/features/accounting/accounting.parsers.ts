@@ -695,29 +695,39 @@ function sanitizeSageField(value: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
+export function padSageAccount(code: unknown, targetLength = 7): string {
+  const clean = sanitizeSageField(code, 13).replace(/\s+/g, '');
+  if (!clean) return '';
+  const len = Math.max(4, Math.min(13, Math.floor(Number(targetLength) || 7)));
+  if (/^\d+$/.test(clean) && clean.length < len) {
+    return clean.padEnd(len, '0');
+  }
+  return clean;
+}
+
 function formatSageAmount(amount: number): string {
   const clean = Math.abs(Number(amount) || 0);
-  const rounded = Math.round(clean * 100) / 100;
-  if (Number.isInteger(rounded)) return String(rounded);
-  return rounded.toFixed(2).replace('.', ',');
+  // FCFA amounts in Sage 100 i7 v8.01 are integer amounts without decimals
+  const rounded = Math.round(clean);
+  return String(rounded);
 }
 
 export function buildSageFormatFile(entries: SageMecgEntry[]): Buffer {
   const lines: string[] = ['#FLG 000', '#VER 18', '#DEV '];
   for (const e of entries) {
-    // Exact 39-field #MECG record matching Sage 100 Format Sage v18
+    // Exact 39-field #MECG record matching Sage 100 Comptabilité i7 v8.01 (#VER 18)
     lines.push(
       '#MECG',
-      sanitizeSageField(e.journal, 6).toUpperCase(), // 01 Code journal
+      sanitizeSageField(e.journal, 6).toUpperCase(), // 01 Code journal (ex: ACH, VTE, BQE)
       sanitizeSageField(e.datePiece, 6), // 02 Date de pièce (JJMMAA)
-      sanitizeSageField(e.dateSaisie, 6), // 03 Date de saisie (JJMMAA)
+      sanitizeSageField(e.dateSaisie || e.datePiece, 6), // 03 Date de saisie (JJMMAA)
       sanitizeSageField(e.numPiece, 13), // 04 N° de pièce
-      sanitizeSageField(e.numFacture || '', 13), // 05 N° de facture
+      sanitizeSageField(e.numFacture || '', 17), // 05 N° de facture
       sanitizeSageField(e.reference || '', 17), // 06 Référence
       sanitizeSageField(e.compteGeneral, 13), // 07 Compte général
       sanitizeSageField(e.compteGeneralContrepartie || '', 13), // 08 Compte général contrepartie
       sanitizeSageField(e.compteTiers || '', 17), // 09 Compte tiers
-      sanitizeSageField(e.compteTiersContrepartie || '', 17), // 10 Compte tiers contrepartie
+      '', // 10 Compte tiers contrepartie (toujours vide sur Sage 100 i7 v8.01)
       sanitizeSageField(e.libelle, 35).toUpperCase(), // 11 Libellé écriture
       '0', // 12 Mode de règlement
       '', // 13 Date d'échéance

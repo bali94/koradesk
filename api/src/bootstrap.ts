@@ -69,6 +69,11 @@ export async function bootstrap() {
   if (!process.env.DATABASE_URL && !process.env.PGHOST)
     throw new Error('DATABASE_URL or PGHOST is required');
   const app = await NestFactory.create(AppModule);
+  try {
+    app.getHttpAdapter().getInstance().disable('x-powered-by');
+  } catch {
+    // ignore if non-express adapter
+  }
   app.setGlobalPrefix('api');
   const allowedOrigins = (process.env.WEB_ORIGIN ?? 'http://localhost:8080')
     .split(',')

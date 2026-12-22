@@ -321,10 +321,39 @@
             }
           </div>
 
+          @if (vm.canManage && selectedClientProfileIds.size > 0) {
+            <div class="kora-bulk-bar">
+              <span><strong>{{ selectedClientProfileIds.size }}</strong> profil(s) client(s) sélectionné(s)</span>
+              <div style="display: flex; gap: 8px; align-items: center;">
+                <button type="button" class="btn small outline" (click)="selectedClientProfileIds.clear()">Annuler</button>
+                <button
+                  type="button"
+                  class="admin-btn-action danger"
+                  [disabled]="bulkDeleting"
+                  (click)="bulkDelete('clients')"
+                >
+                  {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedClientProfileIds.size + ')' }}
+                </button>
+              </div>
+            </div>
+          }
+
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
+                  @if (vm.canManage) {
+                    <th style="width: 36px; text-align: center;">
+                      <input
+                        type="checkbox"
+                        class="kora-row-check"
+                        title="Tout sélectionner"
+                        [disabled]="!filteredClientProfiles.length"
+                        [checked]="areAllSelected(selectedClientProfileIds, filteredClientProfiles)"
+                        (change)="toggleAllSelection(selectedClientProfileIds, filteredClientProfiles, $any($event.target).checked)"
+                      />
+                    </th>
+                  }
                   <th>Client &amp; Logo</th>
                   <th>Dirigeant &amp; Coordonnées</th>
                   <th>NCC / Secteur</th>
@@ -334,7 +363,17 @@
               </thead>
               <tbody>
                 @for (c of filteredClientProfiles; track c.id) {
-                  <tr>
+                  <tr [class.row-selected]="selectedClientProfileIds.has(c.id)">
+                    @if (vm.canManage) {
+                      <td style="text-align: center;">
+                        <input
+                          type="checkbox"
+                          class="kora-row-check"
+                          [checked]="selectedClientProfileIds.has(c.id)"
+                          (change)="toggleSelection(selectedClientProfileIds, c.id, $event)"
+                        />
+                      </td>
+                    }
                     <td>
                       <div style="display: flex; align-items: center; gap: 10px;">
                         @if (c.logo_url) {
@@ -784,10 +823,39 @@
         </div>
       </div>
 
+      @if (vm.canManage && selectedLetterIds.size > 0) {
+        <div class="kora-bulk-bar" style="margin-top: 8px;">
+          <span><strong>{{ selectedLetterIds.size }}</strong> lettre(s) de mission sélectionnée(s)</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="btn small outline" (click)="selectedLetterIds.clear()">Annuler</button>
+            <button
+              type="button"
+              class="admin-btn-action danger"
+              [disabled]="bulkDeleting"
+              (click)="bulkDelete('letters')"
+            >
+              {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedLetterIds.size + ')' }}
+            </button>
+          </div>
+        </div>
+      }
+
       <div class="table-wrap" style="margin-top: 8px;">
         <table>
           <thead>
             <tr>
+              @if (vm.canManage) {
+                <th style="width: 36px; text-align: center;">
+                  <input
+                    type="checkbox"
+                    class="kora-row-check"
+                    title="Tout sélectionner"
+                    [disabled]="!letters.length"
+                    [checked]="areAllSelected(selectedLetterIds, letters)"
+                    (change)="toggleAllSelection(selectedLetterIds, letters, $any($event.target).checked)"
+                  />
+                </th>
+              }
               <th>Référence</th>
               <th>Client</th>
               <th>Secteur</th>
@@ -801,7 +869,18 @@
               <tr
                 [class.letter-row-sent]="l.status === 'sent'"
                 [class.letter-row-signed]="l.status === 'signed'"
+                [class.row-selected]="selectedLetterIds.has(l.id)"
               >
+                @if (vm.canManage) {
+                  <td style="text-align: center;">
+                    <input
+                      type="checkbox"
+                      class="kora-row-check"
+                      [checked]="selectedLetterIds.has(l.id)"
+                      (change)="toggleSelection(selectedLetterIds, l.id, $event)"
+                    />
+                  </td>
+                }
                 <td>
                   <strong>N° {{ l.reference }}</strong>
                 </td>
@@ -1025,11 +1104,104 @@
         }
       </form>
 
-      <h4>Lots FNE importés ({{ fneBatchesTotal }})</h4>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 14px;">
+        <h4 style="margin: 0;">Lots FNE importés ({{ fneBatchesTotal }})</h4>
+        <button
+          type="button"
+          class="admin-btn-action"
+          (click)="showSageConfig = !showSageConfig"
+        >
+          ⚙️ Paramètres Sage 100 i7 ({{ sageExportOpts.journalPurchase }} · {{ sageExportOpts.accountLength }} ch.{{ sageExportOpts.includeTiers ? ' · Tiers' : '' }})
+        </button>
+      </div>
+      @if (showSageConfig) {
+        <div class="cabinet-settings-card" style="margin-top: 10px; padding: 14px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
+            <div>
+              <strong>⚙️ Format Sage 100 Comptabilité i7 v8.01 (#VER 18 · Format Sage)</strong>
+              <div class="muted" style="font-size: 12px;">
+                Adaptez les codes journaux et comptes généraux au plan comptable du dossier Sage (.mae) avant d’exporter.
+              </div>
+            </div>
+            <label style="display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; cursor: pointer;">
+              <input
+                type="checkbox"
+                style="width: auto;"
+                [checked]="sageExportOpts.includeTiers"
+                (change)="sageExportOpts.includeTiers = $any($event.target).checked; saveSageExportOpts()"
+              />
+              Inclure les comptes tiers (champ 09)
+            </label>
+          </div>
+          <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px;">
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Journal Achats</span>
+              <input [value]="sageExportOpts.journalPurchase" (input)="sageExportOpts.journalPurchase = $any($event.target).value.toUpperCase(); saveSageExportOpts()" placeholder="ACH" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Journal Ventes</span>
+              <input [value]="sageExportOpts.journalSale" (input)="sageExportOpts.journalSale = $any($event.target).value.toUpperCase(); saveSageExportOpts()" placeholder="VTE" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Longueur comptes</span>
+              <select [value]="sageExportOpts.accountLength" (change)="sageExportOpts.accountLength = +$any($event.target).value; saveSageExportOpts()">
+                <option value="6">6 chiffres (ex. 401100)</option>
+                <option value="7">7 chiffres (ex. 4011000)</option>
+                <option value="8">8 chiffres (ex. 40110000)</option>
+              </select>
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Collectif Fournisseur</span>
+              <input [value]="sageExportOpts.supplierAccount" (input)="sageExportOpts.supplierAccount = $any($event.target).value; saveSageExportOpts()" placeholder="4011000" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">TVA déductible</span>
+              <input [value]="sageExportOpts.tvaDeductibleAccount" (input)="sageExportOpts.tvaDeductibleAccount = $any($event.target).value; saveSageExportOpts()" placeholder="4452000" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Collectif Client</span>
+              <input [value]="sageExportOpts.clientAccount" (input)="sageExportOpts.clientAccount = $any($event.target).value; saveSageExportOpts()" placeholder="4111000" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">TVA collectée</span>
+              <input [value]="sageExportOpts.tvaCollectedAccount" (input)="sageExportOpts.tvaCollectedAccount = $any($event.target).value; saveSageExportOpts()" placeholder="4431000" />
+            </label>
+          </div>
+        </div>
+      }
+      @if (vm.canManage && selectedFneBatchIds.size > 0) {
+        <div class="kora-bulk-bar" style="margin-top: 10px;">
+          <span><strong>{{ selectedFneBatchIds.size }}</strong> lot(s) FNE sélectionné(s)</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="btn small outline" (click)="selectedFneBatchIds.clear()">Annuler</button>
+            <button
+              type="button"
+              class="admin-btn-action danger"
+              [disabled]="bulkDeleting"
+              (click)="bulkDelete('fneBatches')"
+            >
+              {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedFneBatchIds.size + ')' }}
+            </button>
+          </div>
+        </div>
+      }
+
       <div class="table-wrap" style="margin-top: 10px;">
         <table>
           <thead>
             <tr>
+              @if (vm.canManage) {
+                <th style="width: 36px; text-align: center;">
+                  <input
+                    type="checkbox"
+                    class="kora-row-check"
+                    title="Tout sélectionner"
+                    [disabled]="!fneBatches.length"
+                    [checked]="areAllSelected(selectedFneBatchIds, fneBatches)"
+                    (change)="toggleAllSelection(selectedFneBatchIds, fneBatches, $any($event.target).checked)"
+                  />
+                </th>
+              }
               <th>Dossier (NCC)</th>
               <th>Factures</th>
               <th>Total HT</th>
@@ -1041,7 +1213,22 @@
           </thead>
           <tbody>
             @for (b of fneBatches; track b.id) {
-              <tr class="clickable-row" [class.selected-row]="selectedFneBatch?.id === b.id" (click)="openFneBatch(b.id, 1)">
+              <tr
+                class="clickable-row"
+                [class.selected-row]="selectedFneBatch?.id === b.id"
+                [class.row-selected]="selectedFneBatchIds.has(b.id)"
+                (click)="openFneBatch(b.id, 1)"
+              >
+                @if (vm.canManage) {
+                  <td style="text-align: center;" (click)="$event.stopPropagation()">
+                    <input
+                      type="checkbox"
+                      class="kora-row-check"
+                      [checked]="selectedFneBatchIds.has(b.id)"
+                      (change)="toggleSelection(selectedFneBatchIds, b.id, $event)"
+                    />
+                  </td>
+                }
                 <td>
                   <strong>{{ b.dossier_name }}</strong>
                   @if (b.dossier_ncc) {
@@ -1815,10 +2002,38 @@
               <div class="kora-skeleton-line short"></div>
             </div>
           } @else {
+          @if (vm.canManage && selectedFneInvoiceIds.size > 0) {
+            <div class="kora-bulk-bar" style="margin-bottom: 8px;">
+              <span><strong>{{ selectedFneInvoiceIds.size }}</strong> facture(s) FNE sélectionnée(s)</span>
+              <div style="display: flex; gap: 8px; align-items: center;">
+                <button type="button" class="btn small outline" (click)="selectedFneInvoiceIds.clear()">Annuler</button>
+                <button
+                  type="button"
+                  class="admin-btn-action danger"
+                  [disabled]="bulkDeleting"
+                  (click)="bulkDelete('fneInvoices')"
+                >
+                  {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedFneInvoiceIds.size + ')' }}
+                </button>
+              </div>
+            </div>
+          }
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
+                  @if (vm.canManage) {
+                    <th style="width: 36px; text-align: center;">
+                      <input
+                        type="checkbox"
+                        class="kora-row-check"
+                        title="Tout sélectionner"
+                        [disabled]="!fneInvoices.length"
+                        [checked]="areAllSelected(selectedFneInvoiceIds, fneInvoices)"
+                        (change)="toggleAllSelection(selectedFneInvoiceIds, fneInvoices, $any($event.target).checked)"
+                      />
+                    </th>
+                  }
                   <th>Date / N° FNE</th>
                   <th>Sens / Tiers (NCC)</th>
                   <th>HT / TVA / TTC</th>
@@ -1833,7 +2048,17 @@
               </thead>
               <tbody>
                 @for (inv of fneInvoices; track inv.id) {
-                  <tr>
+                  <tr [class.row-selected]="selectedFneInvoiceIds.has(inv.id)">
+                    @if (vm.canManage) {
+                      <td style="text-align: center;">
+                        <input
+                          type="checkbox"
+                          class="kora-row-check"
+                          [checked]="selectedFneInvoiceIds.has(inv.id)"
+                          (change)="toggleSelection(selectedFneInvoiceIds, inv.id, $event)"
+                        />
+                      </td>
+                    }
                     <td>
                       <strong>{{ inv.invoice_date || '—' }}</strong>
                       <div class="muted" style="font-size: 11.5px;">{{ inv.invoice_number || inv.filename }}</div>
@@ -1967,11 +2192,75 @@
         }
       </form>
 
-      <h4>Relevés analysés ({{ bankTotal }})</h4>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 14px;">
+        <h4 style="margin: 0;">Relevés analysés ({{ bankTotal }})</h4>
+        <button
+          type="button"
+          class="admin-btn-action"
+          (click)="showSageConfig = !showSageConfig"
+        >
+          ⚙️ Paramètres Sage 100 i7 ({{ sageExportOpts.journalBank }} · {{ sageExportOpts.accountLength }} ch.)
+        </button>
+      </div>
+      @if (showSageConfig) {
+        <div class="cabinet-settings-card" style="margin-top: 10px; padding: 14px;">
+          <div class="form-grid" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;">
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Journal Banque</span>
+              <input [value]="sageExportOpts.journalBank" (input)="sageExportOpts.journalBank = $any($event.target).value.toUpperCase(); saveSageExportOpts()" placeholder="BQE" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Longueur comptes</span>
+              <select [value]="sageExportOpts.accountLength" (change)="sageExportOpts.accountLength = +$any($event.target).value; saveSageExportOpts()">
+                <option value="6">6 chiffres</option>
+                <option value="7">7 chiffres</option>
+                <option value="8">8 chiffres</option>
+              </select>
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Collectif Fournisseur</span>
+              <input [value]="sageExportOpts.supplierAccount" (input)="sageExportOpts.supplierAccount = $any($event.target).value; saveSageExportOpts()" placeholder="4011000" />
+            </label>
+            <label style="margin: 0;">
+              <span style="font-size: 12px;">Collectif Client</span>
+              <input [value]="sageExportOpts.clientAccount" (input)="sageExportOpts.clientAccount = $any($event.target).value; saveSageExportOpts()" placeholder="4111000" />
+            </label>
+          </div>
+        </div>
+      }
+      @if (vm.canManage && selectedBankStatementIds.size > 0) {
+        <div class="kora-bulk-bar" style="margin-top: 10px;">
+          <span><strong>{{ selectedBankStatementIds.size }}</strong> relevé(s) bancaire(s) sélectionné(s)</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <button type="button" class="btn small outline" (click)="selectedBankStatementIds.clear()">Annuler</button>
+            <button
+              type="button"
+              class="admin-btn-action danger"
+              [disabled]="bulkDeleting"
+              (click)="bulkDelete('bankStatements')"
+            >
+              {{ bulkDeleting ? 'Suppression…' : '🗑️ Supprimer la sélection (' + selectedBankStatementIds.size + ')' }}
+            </button>
+          </div>
+        </div>
+      }
+
       <div class="table-wrap" style="margin-top: 10px;">
         <table>
           <thead>
             <tr>
+              @if (vm.canManage) {
+                <th style="width: 36px; text-align: center;">
+                  <input
+                    type="checkbox"
+                    class="kora-row-check"
+                    title="Tout sélectionner"
+                    [disabled]="!bankStatements.length"
+                    [checked]="areAllSelected(selectedBankStatementIds, bankStatements)"
+                    (change)="toggleAllSelection(selectedBankStatementIds, bankStatements, $any($event.target).checked)"
+                  />
+                </th>
+              }
               <th>Dossier &amp; Banque</th>
               <th>Période</th>
               <th>Pages / Intégrité</th>
@@ -1982,7 +2271,22 @@
           </thead>
           <tbody>
             @for (s of bankStatements; track s.id) {
-              <tr class="clickable-row" [class.selected-row]="selectedStatement?.id === s.id" (click)="openBankStatement(s.id)">
+              <tr
+                class="clickable-row"
+                [class.selected-row]="selectedStatement?.id === s.id"
+                [class.row-selected]="selectedBankStatementIds.has(s.id)"
+                (click)="openBankStatement(s.id)"
+              >
+                @if (vm.canManage) {
+                  <td style="text-align: center;" (click)="$event.stopPropagation()">
+                    <input
+                      type="checkbox"
+                      class="kora-row-check"
+                      [checked]="selectedBankStatementIds.has(s.id)"
+                      (change)="toggleSelection(selectedBankStatementIds, s.id, $event)"
+                    />
+                  </td>
+                }
                 <td>
                   <strong>{{ s.dossier_name }}</strong>
                   <div class="muted" style="font-size: 12px;">{{ s.bank_name }} @if (s.account_number) { · Cpt {{ s.account_number }} }</div>

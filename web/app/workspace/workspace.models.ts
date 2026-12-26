@@ -39,12 +39,34 @@ export type Subscription = {
   paid_through: string | null;
   grace_days: number;
 };
+export type OrgModuleKey =
+  | 'dashboard'
+  | 'cabinet'
+  | 'dossiers'
+  | 'tickets'
+  | 'projects'
+  | 'reviews'
+  | 'chat'
+  | 'audit';
+
+export const ORG_MODULES_CATALOG: Array<{ key: OrgModuleKey; label: string; short: string }> = [
+  { key: 'cabinet', label: '💼 Cabinet comptable (FNE, Banques, Lettres)', short: 'Cabinet' },
+  { key: 'dossiers', label: '📁 Dossiers clients & Portail dépôt', short: 'Dossiers' },
+  { key: 'dashboard', label: '📊 Tableau de bord', short: 'Tableau de bord' },
+  { key: 'tickets', label: '🎫 Tickets & Board', short: 'Tickets' },
+  { key: 'projects', label: '🗂️ Projets', short: 'Projets' },
+  { key: 'reviews', label: '📓 Journal', short: 'Journal' },
+  { key: 'chat', label: '💬 Messagerie', short: 'Messagerie' },
+  { key: 'audit', label: '🕒 Historique d’audit', short: 'Historique' },
+];
+
 export type OperatorOrganisation = {
   id: string;
   name: string;
   plan: string;
   status: string;
   sector?: string;
+  enabled_modules?: string[] | null;
   created_at?: string;
   paid_through?: string | null;
   trial_ends_at?: string | null;
@@ -57,6 +79,7 @@ export type Org = {
   role: Role;
   sector: string;
   slug?: string | null;
+  enabled_modules?: string[] | null;
 };
 export type TimeEntry = {
   id: string;

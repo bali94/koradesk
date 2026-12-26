@@ -129,3 +129,31 @@ test('provisioning can attach a new organisation to an existing admin email with
     ),
   );
 });
+
+test('operator can set and update per-organisation enabled_modules safely', async () => {
+  const db = database();
+  await new OperatorService(db).create(owner, {
+    ...body,
+    sector: 'accounting',
+    enabledModules: ['cabinet', 'dossiers', 'audit', 'INVALID_MODULE'],
+  });
+  const orgInsert = db.calls.find((c) => c.sql.startsWith('INSERT INTO organisations'));
+  assert.equal(orgInsert.values[2], JSON.stringify(['cabinet', 'dossiers', 'audit']));
+
+  const updCalls = [];
+  const updClient = {
+    query: async (sql, values) => {
+      updCalls.push({ sql, values });
+      return { rowCount: 1, rows: [{ id: 'sub-1' }] };
+    },
+    release() {},
+  };
+  await new OperatorService({ connect: async () => updClient }).update(
+    owner,
+    '11111111-1111-4111-8111-111111111111',
+    { enabledModules: ['cabinet', 'dossiers'] },
+  );
+  const modUpd = updCalls.find((c) => c.sql.includes('SET enabled_modules'));
+  assert.ok(modUpd);
+  assert.equal(modUpd.values[0], JSON.stringify(['cabinet', 'dossiers']));
+});

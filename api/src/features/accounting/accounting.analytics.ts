@@ -1251,3 +1251,281 @@ export async function buildFneAnalysisPdf(
     doc.end();
   });
 }
+
+export type FneAnomalyPdfInput = {
+  batch: {
+    dossier_name: string;
+    dossier_ncc?: string;
+    invoice_count: number;
+    total_ht?: number;
+    total_tva?: number;
+    total_ttc?: number;
+  };
+  counts: {
+    total: number;
+    duplicates: number;
+    assets: number;
+    arithmetic: number;
+    mixed_tva?: number;
+  };
+  anomalies: Array<{
+    invoice_date?: string;
+    invoice_number?: string;
+    filename?: string;
+    direction?: string;
+    supplier_name?: string;
+    supplier_ncc?: string;
+    client_name?: string;
+    client_ncc?: string;
+    total_ht?: number;
+    total_tva?: number;
+    other_taxes?: number;
+    total_ttc?: number;
+    tva_rate?: number;
+    account_code?: string;
+    third_party_account?: string;
+    is_duplicate?: boolean;
+    is_asset_alert?: boolean;
+    arithmetic_ok?: boolean;
+    notes?: string;
+  }>;
+};
+
+function fmtNumPlain(n: number): string {
+  const v = Math.round(Number(n) || 0);
+  return v.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+}
+
+export async function buildFneAnomaliesPdf(
+  input: FneAnomalyPdfInput,
+  cabinetName = 'Cabinet Comptable',
+): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: 'landscape',
+      margins: { top: 36, bottom: 36, left: 32, right: 32 },
+      bufferPages: true,
+    });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const left = 32;
+    const pageW = doc.page.width - 64;
+    const dark = '#0F172A';
+    const muted = '#475569';
+    const amber = '#B45309';
+    const red = '#B91C1C';
+    const border = '#CBD5E1';
+
+    // Banner
+    doc.rect(left, 28, pageW, 52).fill('#0F2942');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(13.5)
+      .fillColor('#FFFFFF')
+      .text('RAPPORT DE CONTROLE & ANOMALIES FACTURES FNE (DGI)', left + 14, 38, {
+        width: pageW - 28,
+      });
+    const dossierLabel = input.batch.dossier_name || 'Dossier FNE';
+    const nccLabel = input.batch.dossier_ncc ? ` (NCC : ${input.batch.dossier_ncc})` : '';
+    doc
+      .font('Helvetica')
+      .fontSize(9)
+      .fillColor('#BAE6FD')
+      .text(
+        `${cabinetName}  |  Dossier : ${dossierLabel}${nccLabel}  |  Lot de ${fmtNumPlain(input.batch.invoice_count)} facture(s)  |  Edite le ${new Date().toLocaleDateString('fr-FR')}`,
+        left + 14,
+        58,
+        { width: pageW - 28, lineBreak: false },
+      );
+
+    // KPI strip (5 boxes)
+    const totalGapAbs = input.anomalies.reduce((s, a) => {
+      if (a.is_duplicate || a.arithmetic_ok) return s;
+      const g =
+        Math.round(Number(a.total_ht) || 0) +
+        Math.round(Number(a.total_tva) || 0) +
+        Math.round(Number(a.other_taxes) || 0) -
+        Math.round(Number(a.total_ttc) || 0);
+      return s + Math.abs(g);
+    }, 0);
+
+    const kpis = [
+      { label: 'TOTAL ANOMALIES', value: `${input.counts.total}`, sub: `sur ${input.batch.invoice_count} factures`, color: amber },
+      { label: 'DOUBLONS FNE', value: `${input.counts.duplicates}`, sub: 'Exclus auto de Sage 100', color: red },
+      { label: 'IMMOBILISATIONS', value: `${input.counts.assets}`, sub: 'A verifier en classe 2', color: '#0369A1' },
+      { label: 'ECARTS DE CALCUL', value: `${input.counts.arithmetic}`, sub: `Cumul abs. : ${fmtNumPlain(totalGapAbs)} F`, color: red },
+      { label: 'FACTURES MULTI-TVA', value: `${input.counts.mixed_tva ?? 0}`, sub: 'Taux mixtes (0% / 9% / 18%)', color: '#4338CA' },
+    ];
+    const gap = 8;
+    const boxW = (pageW - gap * (kpis.length - 1)) / kpis.length;
+    const boxY = 90;
+    const boxH = 44;
+    kpis.forEach((k, idx) => {
+      const bx = left + idx * (boxW + gap);
+      doc.rect(bx, boxY, boxW, boxH).fillAndStroke('#F8FAFC', '#E2E8F0');
+      doc.font('Helvetica-Bold').fontSize(7.2).fillColor(muted).text(k.label, bx + 8, boxY + 6, { width: boxW - 16, lineBreak: false });
+      doc.font('Helvetica-Bold').fontSize(13).fillColor(k.color).text(k.value, bx + 8, boxY + 16, { width: boxW - 16, lineBreak: false });
+      doc.font('Helvetica').fontSize(7.2).fillColor(muted).text(k.sub, bx + 8, boxY + 32, { width: boxW - 16, lineBreak: false });
+    });
+
+    // Methodological note for the Chief Accountant / Partner
+    const noteY = boxY + boxH + 8;
+    const noteH = 38;
+    doc.rect(left, noteY, pageW, noteH).fillAndStroke('#FFFBEB', '#F59E0B');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8)
+      .fillColor('#92400E')
+      .text(
+        'Note methodologique — Equilibrage comptable Sage 100 i7 (0 FCFA d\'ecart) :',
+        left + 10,
+        noteY + 6,
+        { width: pageW - 20 },
+      );
+    doc
+      .font('Helvetica')
+      .fontSize(7.6)
+      .fillColor('#78350F')
+      .text(
+        '1) Les doublons FNE sont automatiquement exclus de l\'export Sage.  2) La TVA DGI (4452/4431) et le Total TTC Tiers (4011/4111) sont preserves intacts ; les petits arrondis (1-5 F) et timbres non ventiles sont ajustes automatiquement sur le compte de charge afin de garantir Debit = Credit au franc pres dans Sage 100.  3) Chaque montant (HT, TVA, Autres taxes, TTC) et chaque compte reste modifiable dans KoraDesk avant export.',
+        left + 10,
+        noteY + 17,
+        { width: pageW - 20 },
+      );
+
+    doc.y = noteY + noteH + 10;
+
+    // Detailed Table (Landscape width = ~778pt)
+    const cols: Array<{ label: string; width: number; align?: 'left' | 'right' }> = [
+      { label: 'Date', width: 56 },
+      { label: 'N° Facture FNE', width: 108 },
+      { label: 'Tiers / NCC', width: 136 },
+      { label: 'Anomalie detectee', width: 130 },
+      { label: 'HT (F)', width: 68, align: 'right' },
+      { label: 'TVA (F)', width: 60, align: 'right' },
+      { label: 'Autres', width: 46, align: 'right' },
+      { label: 'TTC (F)', width: 68, align: 'right' },
+      { label: 'Ecart (F)', width: 58, align: 'right' },
+      { label: 'Compte', width: 48 },
+    ];
+    const rowH = 19;
+
+    const drawHeader = () => {
+      const y = doc.y;
+      doc.rect(left, y, pageW, rowH).fill('#0F2942');
+      let x = left;
+      doc.font('Helvetica-Bold').fontSize(7.6).fillColor('#FFFFFF');
+      for (const c of cols) {
+        doc.text(c.label, x + 3, y + 6, {
+          width: c.width - 6,
+          align: c.align || 'left',
+          lineBreak: false,
+        });
+        x += c.width;
+      }
+      doc.y = y + rowH;
+    };
+
+    if (!input.anomalies.length) {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(10.5)
+        .fillColor('#15803D')
+        .text('Aucune anomalie detectee sur ce lot FNE. Toutes les factures sont conformes et equilibrees.', left, doc.y + 10);
+    } else {
+      drawHeader();
+      for (let i = 0; i < input.anomalies.length; i++) {
+        if (doc.y + rowH > doc.page.height - 42) {
+          doc.addPage();
+          drawHeader();
+        }
+        const a = input.anomalies[i];
+        const y = doc.y;
+        if (i % 2 === 1) {
+          doc.rect(left, y, pageW, rowH).fill('#F8FAFC');
+        }
+        const ht = Math.round(Number(a.total_ht) || 0);
+        const tva = Math.round(Number(a.total_tva) || 0);
+        const other = Math.round(Number(a.other_taxes) || 0);
+        const ttc = Math.round(Number(a.total_ttc) || 0);
+        const gapVal = ht + tva + other - ttc;
+
+        const tags: string[] = [];
+        if (a.is_duplicate) tags.push('DOUBLON (exclu)');
+        if (a.is_asset_alert) tags.push('IMMOBILISATION');
+        if (!a.arithmetic_ok) {
+          tags.push(
+            Math.abs(gapVal) <= 5
+              ? 'Arrondi DGI'
+              : gapVal < 0 && Math.abs(gapVal) <= 5000
+                ? 'Timbre / Taxe annexe'
+                : 'Ecart HT+TVA vs TTC',
+          );
+        }
+        const party = a.direction === 'sale' ? a.client_name : a.supplier_name;
+        const ncc = a.direction === 'sale' ? a.client_ncc : a.supplier_ncc;
+        const rowValues = [
+          a.invoice_date || '-',
+          a.invoice_number || a.filename || '-',
+          `${party || '-'}${ncc ? ' (' + ncc + ')' : ''}`,
+          tags.join(' + ') || 'Controle',
+          fmtNumPlain(ht),
+          fmtNumPlain(tva),
+          other ? fmtNumPlain(other) : '0',
+          fmtNumPlain(ttc),
+          gapVal === 0 ? '0' : (gapVal > 0 ? '+' : '') + fmtNumPlain(gapVal),
+          a.account_code || '-',
+        ];
+
+        let x = left;
+        for (let c = 0; c < cols.length; c++) {
+          const isGapCol = c === 8 && gapVal !== 0;
+          const isTagCol = c === 3;
+          doc
+            .font(isGapCol || isTagCol ? 'Helvetica-Bold' : 'Helvetica')
+            .fontSize(7.4)
+            .fillColor(isGapCol ? red : isTagCol ? amber : dark)
+            .text(rowValues[c], x + 3, y + 6, {
+              width: cols[c].width - 6,
+              align: cols[c].align || 'left',
+              ellipsis: true,
+              lineBreak: false,
+            });
+          x += cols[c].width;
+        }
+        doc
+          .moveTo(left, y + rowH)
+          .lineTo(left + pageW, y + rowH)
+          .strokeColor(border)
+          .lineWidth(0.35)
+          .stroke();
+        doc.y = y + rowH;
+      }
+    }
+
+    // Footer with page numbering
+    const range = doc.bufferedPageRange();
+    for (let i = range.start; i < range.start + range.count; i++) {
+      doc.switchToPage(i);
+      const savedBottom = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
+      doc
+        .font('Helvetica')
+        .fontSize(7.8)
+        .fillColor(muted)
+        .text(
+          `KoraDesk Cabinet · ${cabinetName} — Rapport d'Anomalies FNE (${dossierLabel}) — Page ${i + 1} / ${range.count}`,
+          left,
+          doc.page.height - 22,
+          { width: pageW, align: 'center', lineBreak: false },
+        );
+      doc.page.margins.bottom = savedBottom;
+    }
+
+    doc.end();
+  });
+}

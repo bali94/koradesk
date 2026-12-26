@@ -10,6 +10,33 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '../../core/database.service';
 import { id, passwordHash, text } from '../../core/security';
+
+const VALID_ORG_MODULES = new Set([
+  'dashboard',
+  'cabinet',
+  'dossiers',
+  'tickets',
+  'projects',
+  'reviews',
+  'chat',
+  'audit',
+]);
+
+function sanitizeEnabledModules(raw: unknown): string[] | null {
+  if (raw === undefined || raw === null) return null;
+  if (!Array.isArray(raw)) {
+    throw new BadRequestException('Liste des modules invalide');
+  }
+  const clean = Array.from(
+    new Set(
+      raw
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter((v) => VALID_ORG_MODULES.has(v)),
+    ),
+  );
+  return clean;
+}
+
 @Injectable()
 export class OperatorService {
   constructor(private readonly db: DatabaseService) {}
@@ -58,11 +85,12 @@ export class OperatorService {
           )
         ).rows[0];
       }
+      const enabledModules = sanitizeEnabledModules(body.enabledModules);
       const org = (
-        await client.query('INSERT INTO organisations(name,sector) VALUES($1,$2) RETURNING id', [
-          organisation,
-          template.id,
-        ])
+        await client.query(
+          'INSERT INTO organisations(name,sector,enabled_modules) VALUES($1,$2,$3::jsonb) RETURNING id',
+          [organisation, template.id, enabledModules ? JSON.stringify(enabledModules) : null],
+        )
       ).rows[0];
       await client.query("INSERT INTO memberships VALUES($1,$2,'admin')", [org.id, user.id]);
       await client.query(
@@ -152,7 +180,7 @@ export class OperatorService {
     if (!req.user.is_operator) throw new ForbiddenException();
     return (
       await this.db.query(
-        `SELECT o.id, o.name, o.sector, o.created_at, s.status, s.plan, s.paid_through, s.trial_ends_at,
+        `SELECT o.id, o.name, o.sector, o.enabled_modules, o.created_at, s.status, s.plan, s.paid_through, s.trial_ends_at,
                 w.slug as website_slug,
                 (SELECT count(*)::int FROM memberships m WHERE m.organisation_id = o.id) as members_count,
                 (SELECT count(*)::int FROM tickets t WHERE t.organisation_id = o.id) as tickets_count
@@ -168,7 +196,9 @@ export class OperatorService {
     id(org);
     const reason = text(body.reason || 'Mise à jour administration', 500);
     const validStatus = ['suspended', 'active', 'trial'].includes(body.status) ? body.status : null;
-    if (!validStatus && !body.plan && !body.name) {
+    const hasModulesUpdate = body.enabledModules !== undefined;
+    const sanitizedModules = hasModulesUpdate ? sanitizeEnabledModules(body.enabledModules) : null;
+    if (!validStatus && !body.plan && !body.name && !hasModulesUpdate) {
       throw new BadRequestException('Au moins une modification est requise');
     }
     const validPlan = ['essential', 'team', 'organisation'].includes(body.plan) ? body.plan : null;
@@ -187,6 +217,12 @@ export class OperatorService {
       if (typeof body.name === 'string' && body.name.trim()) {
         await client.query('UPDATE organisations SET name = $1 WHERE id = $2', [
           body.name.trim(),
+          org,
+        ]);
+      }
+      if (hasModulesUpdate) {
+        await client.query('UPDATE organisations SET enabled_modules = $1::jsonb WHERE id = $2', [
+          sanitizedModules ? JSON.stringify(sanitizedModules) : null,
           org,
         ]);
       }

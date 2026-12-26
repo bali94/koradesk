@@ -908,5 +908,13 @@ export async function parseFneUploadedFile(
   } catch {
     rawText = '';
   }
-  return [parseFneInvoiceText(rawText, filename, dossierNcc)];
+  const parsed = parseFneInvoiceText(rawText, filename, dossierNcc) as ParsedFneInvoice & {
+    _sourceBuffer?: Buffer;
+    _sourceMimeType?: string;
+  };
+  if (file.buffer.length <= 5 * 1024 * 1024) {
+    parsed._sourceBuffer = file.buffer;
+    parsed._sourceMimeType = 'application/pdf';
+  }
+  return [parsed];
 }

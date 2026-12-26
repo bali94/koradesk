@@ -218,11 +218,15 @@ test('tenant workspace renders tickets and board after component extraction', as
         .filter((c) => c.endpoint === 'tickets')
         .every((c) => c.options.headers['X-Organisation-Id'] === 'tenant-a'),
     );
+    const navLabels = [...app.document.querySelectorAll('.live-tabs button')].map((b) =>
+      b.getAttribute('data-tab'),
+    );
+    assert.equal(navLabels.includes('Site Vitrine'), false);
+    assert.equal(navLabels.includes('Abonnement'), false);
+    assert.equal(navLabels.includes('Catégories'), false);
     for (const [label, selector] of [
       ['Projets', 'kora-projects-page h1'],
       ['Équipe', 'kora-members-page h1'],
-      ['Catégories', 'kora-categories-page h1'],
-      ['Abonnement', 'kora-billing-page h1'],
     ]) {
       const tabBtn =
         [...app.document.querySelectorAll('.live-tabs button')].find(

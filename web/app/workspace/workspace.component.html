@@ -2,9 +2,6 @@
   <header class="site-nav">
     <a class="brand" [href]="vm.isStandalone || vm.isAppDomain ? '/' : vm.marketingUrl"><img class="brand-logo" src="./logo-koradesk.png" alt="KoraDesk" /></a
     ><span class="demo-label">ESPACE DE GESTION</span>
-    @if (!vm.isStandalone) {
-      <a [href]="vm.marketingUrl">Site vitrine</a>
-    }
   </header>
   <main class="live-main auth-container">
     @if (vm.error) {
@@ -154,8 +151,19 @@
 
           @if (!vm.orgId && !vm.user.is_operator) {
             <div class="empty-state">
-              <h2>Aucune organisation accessible</h2>
-              <p>Contactez votre administrateur pour obtenir un accès.</p>
+              @if (vm.subdomainSlug) {
+                <h2>Accès non autorisé à cet espace</h2>
+                <p>
+                  Votre compte (<strong>{{ vm.user.email }}</strong>) n’est pas rattaché à l’espace
+                  <strong>{{ vm.tenantBranding?.name || vm.subdomainSlug }}</strong>.
+                </p>
+                <div style="margin-top: 16px; display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                  <button type="button" class="btn dark" (click)="vm.logout()">Se déconnecter</button>
+                </div>
+              } @else {
+                <h2>Aucune organisation accessible</h2>
+                <p>Contactez votre administrateur pour obtenir un accès.</p>
+              }
             </div>
           }
 

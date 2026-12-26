@@ -53,7 +53,7 @@ export class WorkspaceState {
   showSecurityModal = false;
   selectTab(tab: string) {
     if (!this.tabs.includes(tab)) {
-      this.view = this.canManage ? 'Tableau de bord' : 'Tickets';
+      this.view = this.defaultView;
       return;
     }
     this.view = tab;
@@ -235,28 +235,57 @@ export class WorkspaceState {
   get canManage() {
     return ['admin', 'manager'].includes(this.role);
   }
+  get currentOrg(): Org | undefined {
+    return this.orgs.find((o) => o.id === this.orgId);
+  }
   get isAccountingOrg(): boolean {
-    return this.orgs.find((o) => o.id === this.orgId)?.sector === 'accounting';
+    return this.currentOrg?.sector === 'accounting';
+  }
+  hasModule(key: string): boolean {
+    const org = this.currentOrg;
+    if (!org) return false;
+    if (Array.isArray(org.enabled_modules)) {
+      return org.enabled_modules.includes(key);
+    }
+    // Legacy default (when enabled_modules is NULL): Cabinet only for accounting sector, all others active
+    return key === 'cabinet' ? org.sector === 'accounting' : true;
   }
   get assignableMembers() {
     return this.members.filter((m) => m.role !== 'requester');
   }
   get tabs() {
     if (!this.orgId) return [];
-    if (this.role === 'requester') return ['Tickets', 'Dossiers'];
+    if (this.role === 'requester') {
+      const reqTabs: string[] = [];
+      if (this.hasModule('tickets')) reqTabs.push('Tickets');
+      if (this.hasModule('dossiers')) reqTabs.push('Dossiers');
+      return reqTabs.length ? reqTabs : ['Dossiers'];
+    }
     return [
-      ...(this.canManage ? ['Tableau de bord'] : []),
-      ...(this.isAccountingOrg ? ['Cabinet'] : []),
-      'Dossiers',
-      'Tickets',
-      'Board',
-      'Projets',
-      'Journal',
-      'Messagerie',
+      ...(this.canManage && this.hasModule('dashboard') ? ['Tableau de bord'] : []),
+      ...(this.hasModule('cabinet') ? ['Cabinet'] : []),
+      ...(this.hasModule('dossiers') ? ['Dossiers'] : []),
+      ...(this.hasModule('tickets') ? ['Tickets', 'Board'] : []),
+      ...(this.hasModule('projects') ? ['Projets'] : []),
+      ...(this.hasModule('reviews') ? ['Journal'] : []),
+      ...(this.hasModule('chat') ? ['Messagerie'] : []),
       'Équipe',
-      ...(this.canManage ? ['Historique', 'Catégories', 'Site Vitrine'] : []),
-      ...(this.role === 'admin' ? ['Abonnement'] : []),
+      ...(this.canManage && this.hasModule('audit') ? ['Historique'] : []),
     ];
+  }
+  get defaultView(): string {
+    const available = this.tabs;
+    if (!available.length) return '';
+    if (this.canManage && available.includes('Tableau de bord')) return 'Tableau de bord';
+    if (available.includes('Cabinet')) return 'Cabinet';
+    if (available.includes('Dossiers')) return 'Dossiers';
+    if (available.includes('Tickets')) return 'Tickets';
+    return available[0];
+  }
+  pendingOpenFolderId: string | null = null;
+  openDocumentFolder(folderId: string) {
+    this.pendingOpenFolderId = folderId;
+    this.selectTab('Dossiers');
   }
   get filtered() {
     return this.tickets.filter(
@@ -368,13 +397,21 @@ export class WorkspaceState {
     const matched =
       (this.tenantBranding?.organisation_id &&
         this.orgs.find((o) => o.id === this.tenantBranding?.organisation_id)) ||
-      (slug && this.orgs.find((o) => o.slug === slug));
-    this.orgId = matched?.id ?? this.orgs[0]?.id ?? '';
+      (slug && this.orgs.find((o) => String(o.slug || '').toLowerCase() === slug));
+    if (slug) {
+      // Sur un sous-domaine dédié (<slug>.koradesk.net), ne JAMAIS basculer sur une autre organisation !
+      this.orgId = matched?.id ?? '';
+      if (!this.orgId && !this.user?.is_operator) {
+        this.error = `Ce compte n’appartient pas à l’espace « ${this.tenantBranding?.name || slug} ». Veuillez vous déconnecter ou ouvrir votre propre lien dédié.`;
+      }
+    } else {
+      this.orgId = matched?.id ?? this.orgs[0]?.id ?? '';
+    }
     this.clear();
     if (this.orgId) {
-      this.view = this.canManage ? 'Tableau de bord' : 'Tickets';
+      this.view = this.defaultView;
       await this.load();
-    } else if (this.user?.is_operator) {
+    } else if (this.user?.is_operator && !slug) {
       this.view = 'Administration';
       this.operatorOrgs = await this.api('operator/organisations');
     } else {
@@ -474,7 +511,7 @@ export class WorkspaceState {
       this.query = '';
       this.priorityFilter = '';
       this.assigneeFilter = '';
-      this.view = this.canManage ? 'Tableau de bord' : 'Tickets';
+      this.view = this.defaultView;
       await this.load();
     });
   }

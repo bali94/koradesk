@@ -16,6 +16,7 @@ export {
 } from './fne-formats.parser';
 export {
   buildFneAnalysisPdf,
+  buildFneAnomaliesPdf,
   computeFneBatchAnalysis,
   FneBatchAnalysis,
 } from './accounting.analytics';
@@ -119,12 +120,16 @@ function parseFrenchAmount(raw: string | undefined | null): number {
     .replace(/[^0-9,.\-]/g, '')
     .trim();
   if (!cleaned) return 0;
-  // Handle "642,242,105.00" or "2 400 000" or "73 220" or "12,500"
+  // Handle "642,242,105.00" or "2 400 000" or "73 220" or "12,500" or OCR "1.123 232 163"
   if (/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(cleaned)) {
     return Math.round(parseFloat(cleaned.replace(/,/g, '')));
   }
   if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(cleaned)) {
     return Math.round(parseFloat(cleaned.replace(/\./g, '').replace(',', '.')));
+  }
+  // OCR speck / mixed space+dot thousands separator (e.g. "1.123 232 163" -> "1.123232163")
+  if (/^\d+[.,]\d{3,}$/.test(cleaned)) {
+    return Math.round(parseFloat(cleaned.replace(/[.,]/g, '')));
   }
   const normalized = cleaned.replace(/,/g, '.');
   const val = parseFloat(normalized);
@@ -184,7 +189,9 @@ export function parseFneInvoiceText(
   const clientNccMatch = clientBlock.match(/NCC\s*:\s*([A-Z0-9]+)/i);
   const clientNcc = normalizeNcc(clientNccMatch?.[1] || '');
 
-  const invoiceNoMatch = text.match(/Facture\s+de\s+vente\s+N[º°o]?\s*([A-Z0-9\-]+)/i);
+  const invoiceNoMatch = text.match(
+    /Facture\s+(?:de\s+vente|d['’]avoir|d['’]acompte)?\s*N[º°o]?\s*([A-Z0-9\-]+)/i,
+  );
   const invoiceNumber = cleanSpaces(invoiceNoMatch?.[1] || '');
 
   const dateMatch = text.match(/Date\s+et\s+heure\s*:\s*(\d{2}\/\d{2}\/\d{4})/i);
@@ -197,16 +204,32 @@ export function parseFneInvoiceText(
   const paymentMatch = text.match(/Mode\s+de\s+paiement\s*:\s*([^\n]+)/i);
   const paymentMode = cleanSpaces(paymentMatch?.[1] || '');
 
-  const totalHtMatch = text.match(/TOTAL\s+HT\s*([0-9][0-9\s.,]*)/i);
-  const tvaMatch = text.match(/\nTVA\s*([0-9][0-9\s.,]*)/i);
-  const totalTtcMatch = text.match(/TOTAL\s+TTC\s*([0-9][0-9\s.,]*)/i);
-  const otherTaxesMatch = text.match(/AUTRES\s+TAXES\s*([0-9][0-9\s.,]*)/i);
-  const totalPayMatch = text.match(/TOTAL\s+A\s+PAYER\s*([0-9][0-9\s.,]*)/i);
+  const totalHtAfterDiscountMatch = text.match(
+    /TOTAL\s+HT\s+APR[ÈE]S\s+REMISE\s*[:.]?\s*([0-9][0-9\s.,]*)/i,
+  );
+  const totalHtBrutMatch = text.match(/TOTAL\s+HT(?!\s+APR[ÈE]S)\s*[:.]?\s*([0-9][0-9\s.,]*)/i);
+  const remiseMatch = text.match(/\nREMISE\s*[:.]?\s*([0-9][0-9\s.,]*)/i);
+  const tvaMatch = text.match(/\nTVA\s*[:.]?\s*([0-9][0-9\s.,]*)/i);
+  const totalTtcMatch = text.match(/TOTAL\s+TTC\s*[:.]?\s*([0-9][0-9\s.,]*)/i);
+  const otherTaxesMatch = text.match(/AUTRES\s+TAXES\s*[:.]?\s*([0-9][0-9\s.,]*)/i);
+  const totalPayMatch = text.match(/TOTAL\s+A\s+PAYER\s*[:.]?\s*([0-9][0-9\s.,]*)/i);
 
-  const totalHt = parseFrenchAmount(totalHtMatch?.[1]);
+  const totalHtBrut = parseFrenchAmount(totalHtBrutMatch?.[1]);
+  const totalHtAfterDiscount = parseFrenchAmount(totalHtAfterDiscountMatch?.[1]);
+  const remiseAmount = parseFrenchAmount(remiseMatch?.[1]);
   const totalTva = parseFrenchAmount(tvaMatch?.[1]);
   const otherTaxes = parseFrenchAmount(otherTaxesMatch?.[1]);
   const totalTtc = parseFrenchAmount(totalPayMatch?.[1] || totalTtcMatch?.[1]);
+
+  // SYSCOHADA: commercial discounts on the initial invoice are netted directly into HT (Net commercial)
+  const totalHt =
+    totalHtAfterDiscount > 0
+      ? totalHtAfterDiscount
+      : remiseAmount > 0 &&
+          totalHtBrut > remiseAmount &&
+          Math.abs(totalHtBrut - remiseAmount + totalTva + otherTaxes - totalTtc) <= 2
+        ? totalHtBrut - remiseAmount
+        : totalHtBrut;
 
   // TVA category from RESUME DE LA FACTURE
   let tvaCategory = 'TVA normal 18% - A';
@@ -260,8 +283,10 @@ export function parseFneInvoiceText(
     }
   }
 
-  // Detect potential fixed asset (immobilisation)
-  const upperBody = (tableBody + ' ' + supplierName).toUpperCase();
+  // Detect potential fixed asset (immobilisation), avoiding false positives like "LESSIVE MACHINE"
+  const upperBody = (tableBody + ' ' + supplierName)
+    .toUpperCase()
+    .replace(/LESSIVE\s+MACHINE|POUDRE\s+MACHINE|SAVON\s+MACHINE/g, '');
   const matchedAsset = ASSET_KEYWORDS.find((kw) => upperBody.includes(kw));
   const isAssetAlert = direction === 'purchase' && Boolean(matchedAsset);
 
@@ -320,6 +345,7 @@ export function suggestBankLedgerAccount(bankName: string | undefined | null): s
   if (/ORABANK/.test(upper)) return '521103';
   if (/BGFI/.test(upper)) return '521104';
   if (/SGCI|SOCIETE\s+GENERALE/.test(upper)) return '521105';
+  if (/CORIS/.test(upper)) return '521106';
   return '521100';
 }
 
@@ -332,18 +358,27 @@ function suggestBankAccount(description: string, isDebit: boolean): { account: s
   if (/CHQ\s+IMPAYE|EFFET|IMPAYE/.test(upper)) {
     return { account: '631200', category: 'Frais sur effets / chèques impayés', stampDuty: 0 };
   }
-  if (/FRAIS\s+TENUE|COMMISSION|AGIOS|DEBIT\s+DIVERS/.test(upper)) {
+  if (/AGIOS|INTERET/.test(upper)) {
+    return { account: '674800', category: 'Agios & intérêts bancaires', stampDuty: 0 };
+  }
+  if (/FRAIS|COMMISSION|TENUE\s+DE\s+COMPTE|DEMANDE\s+RELEVE|CRPDANT|CORRESPDT|DOM\s+IMP|DEBIT\s+DIVERS/.test(upper)) {
     return { account: '631800', category: 'Frais & commissions bancaires', stampDuty: 0 };
   }
-  if (/PAIEMENT\s+CHEQUE|CHQ|CHEQUE/.test(upper) && isDebit) {
+  if (/TRANSFERT\s+EN\s+DEVISE/.test(upper)) {
+    return { account: '401100', category: 'Transfert en devise', stampDuty: 0 };
+  }
+  if (/PAIEMENT\s+CHEQUE|RETRAIT\s+CHEQ|RET\.\s*DEPL\.\s*CHEQ|CHQ|CHEQUE/.test(upper) && isDebit) {
     return { account: '401100', category: 'Règlement fournisseur (chèque)', stampDuty: 0 };
   }
-  if (/REMISE\s+CHEQUE|VERSEMENT|VIREMENT\s+RECU|VIR\s+RECU|CREDIT\s+DIVERS/.test(upper) && !isDebit) {
+  if (/REMISE\s+CHEQUE|VERSEMENT|VIREMENT\s+RECU|VIR\s+RECU|RGLT\s+FACTURE|RCL\d|CREDIT\s+DIVERS/.test(upper) && !isDebit) {
     return {
       account: '411100',
       category: hasStamp ? 'Versement client (dont 100 F timbre)' : 'Encaissement client',
       stampDuty: hasStamp ? 100 : 0,
     };
+  }
+  if (/VIREMENT\s+EMIS/.test(upper)) {
+    return { account: '401100', category: 'Virement émis', stampDuty: 0 };
   }
   if (/CNPS/.test(upper)) return { account: '431300', category: 'CNPS / Social', stampDuty: 0 };
   if (/DGI|IMPOT/.test(upper)) return { account: '442000', category: 'Impôts & Taxes (DGI)', stampDuty: 0 };
@@ -377,6 +412,57 @@ function normalizeBankDate(raw: string): string {
   return clean;
 }
 
+function fixOcrNumericToken(raw: string): string {
+  return raw
+    .replace(/[Il|!]/g, '1')
+    .replace(/[Oo]/g, '0')
+    .replace(/[Ss]/g, '5')
+    .replace(/B/g, '8');
+}
+
+function fixOcrDateToken(raw: string): string {
+  const fixed = raw.replace(/[Il|!]/g, '1').replace(/[Oo]/g, '0');
+  const m = fixed.match(/(\d{2})\/(\d{2})\/(\d{2,4})/);
+  if (!m) return '';
+  const year = m[3].length === 2 ? `20${m[3]}` : m[3];
+  return `${m[1]}/${m[2]}/${year}`;
+}
+
+function parseOcrAmountCell(raw: string): number | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  if (!/^[-+]?[0-9Il|!Oo.,\s]+$/.test(trimmed)) return null;
+  const fixed = fixOcrNumericToken(trimmed);
+  const digitsOnly = fixed.replace(/[^\d]/g, '');
+  if (!digitsOnly || digitsOnly.length > 12) return null;
+  const val = parseFrenchAmount(fixed);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+function extractTrailingAmounts(segment: string): number[] {
+  const out: number[] = [];
+  const cells = segment.includes('\t')
+    ? segment.split('\t').map((c) => c.trim()).filter(Boolean)
+    : [];
+  if (cells.length >= 2) {
+    for (const c of cells) {
+      const n = parseOcrAmountCell(c);
+      if (n !== null) out.push(n);
+    }
+    if (out.length) return out;
+  }
+  const normalized = segment
+    .replace(/(?<=\s|^)[Il|!](?=\s?\d{3}\b)/g, '1')
+    .replace(/(?<=\d)[Il|!](?=\d)/g, '1')
+    .replace(/(?<=\d)[Oo](?=\d)/g, '0');
+  const numRegex = /\b\d{1,3}(?:[\s,.]\d{3})+(?:[,.]\d{2})?\b|\b\d{3,11}\b/g;
+  for (const m of normalized.matchAll(numRegex)) {
+    const val = parseFrenchAmount(m[0]);
+    if (val > 0) out.push(val);
+  }
+  return out;
+}
+
 export function parseBankStatementText(
   rawText: string,
   numPages: number,
@@ -384,41 +470,61 @@ export function parseBankStatementText(
 ): ParsedBankStatement {
   const text = (rawText || '').replace(/\r/g, '');
 
-  // Detect Bank Name
+  // Detect Bank Name (all major Ivory Coast / UEMOA banks)
   let bankName = 'Banque non identifiée';
   if (/BANQUE\s+ATLANTIQUE|BACI/i.test(text)) bankName = 'Banque Atlantique Côte d’Ivoire (BACI)';
-  else if (/SGBCI|SOCIETE\s+GENERALE/i.test(text)) bankName = 'Société Générale CI (SGCI)';
+  else if (/CORIS\s*BANK|CORICIAB|CI166/i.test(text)) bankName = 'Coris Bank International CI';
+  else if (/SGBCI|SGCI|SOCIETE\s+GENERALE/i.test(text)) bankName = 'Société Générale CI (SGCI)';
   else if (/NSIA\s+BANQUE/i.test(text)) bankName = 'NSIA Banque CI';
   else if (/ECOBANK/i.test(text)) bankName = 'Ecobank Côte d’Ivoire';
-  else if (/CORIS\s+BANK/i.test(text)) bankName = 'Coris Bank International CI';
   else if (/SIB\b|SOCIETE\s+IVOIRIENNE\s+DE\s+BANQUE/i.test(text)) bankName = 'SIB';
   else if (/BNI\b|BANQUE\s+NATIONALE/i.test(text)) bankName = 'BNI';
-  else if (/UBA\b/i.test(text)) bankName = 'UBA Côte d’Ivoire';
+  else if (/UBA\b|UNITED\s+BANK\s+FOR\s+AFRICA/i.test(text)) bankName = 'UBA Côte d’Ivoire';
+  else if (/BANK\s+OF\s+AFRICA|\bBOA\b/i.test(text)) bankName = 'Bank of Africa CI (BOA)';
+  else if (/BRIDGE\s+BANK/i.test(text)) bankName = 'Bridge Bank Group CI';
+  else if (/ORABANK/i.test(text)) bankName = 'Orabank Côte d’Ivoire';
+  else if (/VERSUS\s+BANK/i.test(text)) bankName = 'Versus Bank';
+  else if (/AFRILAND/i.test(text)) bankName = 'Afriland First Bank CI';
 
-  const accountMatch = text.match(/\b(\d{10,16})\b/);
-  const accountNumber = accountMatch?.[1] || '';
+  const acctExplicit = text.match(
+    /(?:N[°o]\s*(?:de\s*)?compte|COMPTES?\s+COURANTS?\s+N[°o]?)\s*[:.]?\s*([0-9Il|\s-]{8,24})/i,
+  );
+  const accountNumber = acctExplicit
+    ? cleanSpaces(fixOcrNumericToken(acctExplicit[1])).replace(/\s*-\s*/g, '-')
+    : (text.match(/\b(\d{10,16})\b/)?.[1] || '');
 
-  const clientMatch = text.match(/CLIEN[TÏ]\s*\n+([A-Z0-9\s\-&'.]{3,60})/i);
+  const clientMatch =
+    text.match(/TITULAIRE\s+DU\s+COMPTE\s*[:.]?[ \t]*\n?[ \t]*([A-Z0-9][A-Z0-9 \-&'.]{2,65})/i) ||
+    text.match(/CLIEN[TÏ]\s*[:.]?[ \t]*\n+[ \t]*([A-Z0-9][A-Z0-9 \-&'.]{2,60})/i);
   const clientName = cleanSpaces(clientMatch?.[1] || '');
 
-  const periodMatch = text.match(/(\d{2}\s+[A-Z]{3}\s+\d{4})\s+(?:Au\s+)?(\d{2}\s+[A-Z]{3}\s+\d{4})/i);
-  const periodLabel = periodMatch
-    ? `${periodMatch[1]} → ${periodMatch[2]}`
-    : (text.match(/\d{2}\s+(?:JAN|FEV|MAR|AVR|MAI|JUN|JUL|AOU|SEP|OCT|NOV|DEC)\s+\d{4}/i)?.[0] || '');
+  const periodMatchDmy = text.match(
+    /(?:du|p[ée]riode\s*[:.]?\s*du)\s+([0-9Il|]{2}\/[0-9Il|]{2}\/[0-9Il|]{4})\s+au\s+([0-9Il|]{2}\/[0-9Il|]{2}\/[0-9Il|]{4})/i,
+  );
+  const periodMatchAlpha = text.match(
+    /(\d{2}\s+[A-Z]{3}\s+\d{4})\s+(?:Au\s+)?(\d{2}\s+[A-Z]{3}\s+\d{4})/i,
+  );
+  const periodLabel = periodMatchDmy
+    ? `${fixOcrDateToken(periodMatchDmy[1])} → ${fixOcrDateToken(periodMatchDmy[2])}`
+    : periodMatchAlpha
+      ? `${periodMatchAlpha[1]} → ${periodMatchAlpha[2]}`
+      : (text.match(/\d{2}\s+(?:JAN|FEV|MAR|AVR|MAI|JUN|JUL|AOU|SEP|OCT|NOV|DEC)\s+\d{4}/i)?.[0] || '');
 
-  // Detect Page X / Y markers (handles both clean "4 / 9" and noisy OCR like "419", "7 t9", "219")
+  // Detect Page X / Y markers (handles "Page 4 / 9", noisy OCR "419", and footer "1 / 2")
   const foundPages = new Set<number>();
   let expectedPages = numPages;
-  const pageBlocks = [...text.matchAll(/Page[\s\S]{0,80}?(\d{1,3})\s*(?:\/|l|t|I|\|)\s*(\d{1,3})/gi)];
+  const pageBlocks = [
+    ...text.matchAll(/Page[\s\S]{0,80}?(\d{1,3})\s*(?:\/|l|t|I|\|)\s*(\d{1,3})/gi),
+    ...text.matchAll(/(?:^|\n)\s*([0-9Il|]{1,3})\s*\/\s*([0-9Il|]{1,3})\s*(?=\n|$)/g),
+  ];
   for (const m of pageBlocks) {
-    const p = parseInt(m[1], 10);
-    const total = parseInt(m[2], 10);
+    const p = parseInt(fixOcrNumericToken(m[1]), 10);
+    const total = parseInt(fixOcrNumericToken(m[2]), 10);
     if (p >= 1 && total >= p && total <= 300) {
       foundPages.add(p);
       if (total > expectedPages) expectedPages = total;
     }
   }
-  // OCR fallback for "119", "21901 sEP", "319", "419", "619", "819", "919" where "/" was read as "1"
   const noisyBlocks = [...text.matchAll(/Page[\s\S]{0,80}?\n([1-9])1([1-9])(?=\s|$|\d{2}\s+[a-zA-Z])/gi)];
   for (const m of noisyBlocks) {
     const p = parseInt(m[1], 10);
@@ -436,28 +542,55 @@ export function parseBankStatementText(
     }
   }
 
-  // Detect stated summary totals at the bottom of the statement (handles OCR noise like "Monlanl Déblté", ".OO", ".@")
+  // Detect stated summary totals (BACI format + Coris Bank / standard format)
   let statedDebit: number | null = null;
   let statedCredit: number | null = null;
   let closingBalance: number | null = null;
-  const summaryMatch = text.match(
-    /M[o0]n[tl]an[tl][\s\S]{0,160}?(\d[\d,.O@]{5,20})\s+(\d[\d,.O@]{5,20})\s+(\d[\d,.O@]{4,20})/i,
-  );
-  if (summaryMatch) {
-    const cleanAmt = (s: string) =>
-      parseFrenchAmount(s.replace(/O/g, '0').replace(/@/g, '00'));
-    const d = cleanAmt(summaryMatch[1]);
-    const c = cleanAmt(summaryMatch[2]);
-    const s = cleanAmt(summaryMatch[3]);
-    if (d > 0) statedDebit = d;
-    if (c > 0) statedCredit = c;
-    if (s > 0) closingBalance = s;
+  let openingBalance: number | null = null;
+
+  const openMatch = text.match(/Solde\s+pr[ée]c[ée]dent[^\n]*?([0-9Il|][0-9Il|\s,.]{2,20})/i);
+  if (openMatch) {
+    const amts = extractTrailingAmounts(openMatch[0]);
+    if (amts.length) openingBalance = amts[amts.length - 1];
   }
 
-  // Detect whether PDF looks like an OCR'd scan vs clean digital extract
+  const totalMvtMatch = text.match(/Total\s+des\s+mouvements[^\n]*/i);
+  if (totalMvtMatch) {
+    const amts = extractTrailingAmounts(totalMvtMatch[0]);
+    if (amts.length >= 2) {
+      statedDebit = amts[0];
+      statedCredit = amts[1];
+    } else if (amts.length === 1) {
+      statedDebit = amts[0];
+    }
+  }
+
+  const soldeAuMatch = text.match(/Solde\s+au\s*[:.]?[^\n]*/i);
+  if (soldeAuMatch) {
+    const afterDate = soldeAuMatch[0].replace(/Solde\s+au\s*[:.]?\s*[0-9Il|/]{6,12}/i, '');
+    const amts = extractTrailingAmounts(afterDate);
+    if (amts.length) closingBalance = amts[amts.length - 1];
+  }
+
+  if (statedDebit === null && statedCredit === null) {
+    const summaryMatch = text.match(
+      /M[o0]n[tl]an[tl][\s\S]{0,160}?(\d[\d,.O@]{5,20})\s+(\d[\d,.O@]{5,20})\s+(\d[\d,.O@]{4,20})/i,
+    );
+    if (summaryMatch) {
+      const cleanAmt = (s: string) =>
+        parseFrenchAmount(s.replace(/O/g, '0').replace(/@/g, '00'));
+      const d = cleanAmt(summaryMatch[1]);
+      const c = cleanAmt(summaryMatch[2]);
+      const s = cleanAmt(summaryMatch[3]);
+      if (d > 0) statedDebit = d;
+      if (c > 0) statedCredit = c;
+      if (s > 0) closingBalance = s;
+    }
+  }
+
   const isScanned = /CLIENÏ|Monlanl|sEP|qôô|B,BOO|\/ercompnf/i.test(text) || missingPages.length > 0;
 
-  // Parse operations cleanly from lines (works well on digital statements & best-effort on scanned)
+  // ENGINE 1: BACI reference-anchored parser (FT.../TT.../TDC...)
   const operations: BankOperation[] = [];
   const linePattern =
     /\b(\d{2}\s+(?:JAN|FEV|FEB|MAR|AVR|APR|MAI|MAY|JUN|JUL|AOU|AUG|SEP|OCT|NOV|DEC)\s+\d{2}|\d{2}\/\d{2}\/\d{4})\b/gi;
@@ -475,7 +608,6 @@ export function parseBankStatementText(
     const valHits = [...after.matchAll(linePattern)];
     const valDate = valHits.length ? normalizeBankDate(valHits[0][1]) : opDate;
 
-    // Extract description snippet
     const descLines = before
       .split('\n')
       .map((l) => l.trim())
@@ -507,6 +639,125 @@ export function parseBankStatementText(
       stamp_duty: suggestion.stampDuty,
       category: suggestion.category,
     });
+  }
+
+  // ENGINE 2: Universal tabular date-row parser (Coris Bank, SGCI, NSIA, Ecobank, SIB, BOA, BNI, UBA...)
+  // Uses running balance arithmetic (prevBalance - debit + credit = currentBalance) for exact direction!
+  if (operations.length === 0) {
+    const rawLines = text.split('\n');
+    let runningBalance: number | null = openingBalance;
+    const rowStartDateRe = /^\s*([0-9Il|]{2}\/[0-9Il|]{2}\/[0-9Il|]{2,4})\b/;
+    const anyDateRe = /\b([0-9Il|]{2}\/[0-9Il|]{2}\/[0-9Il|]{2,4})\b/g;
+
+    for (const rawLine of rawLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+
+      if (/^(?:Solde\s+pr[ée]c[ée]dent|Report)\b/i.test(trimmed) || /\bReport\b/i.test(trimmed)) {
+        const amts = extractTrailingAmounts(trimmed);
+        if (amts.length) runningBalance = amts[amts.length - 1];
+        continue;
+      }
+      if (/^(?:Date|Nombre\s+de\s+transactions|Total\s+des\s+mouvements|Solde\s+au)/i.test(trimmed)) {
+        continue;
+      }
+
+      const startM = trimmed.match(rowStartDateRe);
+      if (!startM) continue;
+      const opDateRaw = fixOcrDateToken(startM[1]);
+      if (!opDateRaw) continue;
+      const opDate = normalizeBankDate(opDateRaw);
+
+      const rest = trimmed.slice(startM[0].length).trim();
+      const dateMatches = [...rest.matchAll(anyDateRe)];
+      let valDate = opDate;
+      let descPart = rest;
+      let amountsPart = rest;
+
+      if (dateMatches.length > 0) {
+        const lastDateHit = dateMatches[dateMatches.length - 1];
+        const fixedVal = fixOcrDateToken(lastDateHit[1]);
+        if (fixedVal) valDate = normalizeBankDate(fixedVal);
+        const splitIdx = lastDateHit.index ?? 0;
+        descPart = rest.slice(0, splitIdx).trim();
+        amountsPart = rest.slice(splitIdx + lastDateHit[0].length).trim();
+      } else {
+        const firstTab = rest.indexOf('\t');
+        if (firstTab > 0) {
+          descPart = rest.slice(0, firstTab).trim();
+          amountsPart = rest.slice(firstTab + 1).trim();
+        }
+      }
+
+      const amounts = extractTrailingAmounts(amountsPart);
+      if (!amounts.length) continue;
+
+      let amount = 0;
+      let lineBalance: number | null = null;
+      if (amounts.length >= 2) {
+        amount = amounts[0];
+        lineBalance = amounts[amounts.length - 1];
+      } else {
+        amount = amounts[0];
+      }
+
+      let isDebit: boolean;
+      if (runningBalance !== null && lineBalance !== null) {
+        const diffDebit = Math.abs(runningBalance - amount - lineBalance);
+        const diffCredit = Math.abs(runningBalance + amount - lineBalance);
+        if (diffDebit <= 5 && diffDebit <= diffCredit) {
+          isDebit = true;
+        } else if (diffCredit <= 5 && diffCredit < diffDebit) {
+          isDebit = false;
+        } else {
+          const delta = runningBalance - lineBalance;
+          if (delta !== 0) {
+            isDebit = delta > 0;
+            const absDelta = Math.abs(delta);
+            const sAmt = String(Math.round(amount));
+            const sDel = String(Math.round(absDelta));
+            if (absDelta > 0 && sAmt.length === sDel.length) {
+              amount = absDelta;
+            }
+          } else {
+            isDebit = !/VIREMENT\s+RECU|RGLT\s+FACTURE|REMISE|VERSEMENT|RCL\d/i.test(descPart);
+          }
+        }
+        runningBalance = lineBalance;
+      } else {
+        isDebit = !/VIREMENT\s+RECU|RGLT\s+FACTURE|REMISE|VERSEMENT|RCL\d/i.test(descPart);
+        if (runningBalance !== null) {
+          runningBalance = isDebit ? runningBalance - amount : runningBalance + amount;
+        }
+      }
+
+      const description =
+        cleanSpaces(
+          descPart
+            .replace(/\t+/g, ' ')
+            .replace(/^[\s|¦!]+/, '')
+            .replace(/[\s|¦]+$/, ''),
+        ) || `Opération du ${opDateRaw}`;
+      const chequeMatch = description.match(/(?:CHEQUE|CHEQ|CHQ)\s*(?:N[°o]?|NO)?\s*[:.]?\s*0*([0-9Il|]{4,10})/i);
+      const chequeNumber = chequeMatch ? fixOcrNumericToken(chequeMatch[1]) : '';
+      const refMatch = description.match(/\b((?:TRV|RCL|IMP)\s*[0-9A-Z/-]{4,18}|N[°o]\s*[0-9A-Z/-]{4,16})\b/i);
+      const reference = refMatch ? cleanSpaces(refMatch[1]) : chequeNumber ? `CHQ-${chequeNumber}` : '';
+
+      const suggestion = suggestBankAccount(description, isDebit);
+      operations.push({
+        index: operations.length + 1,
+        date: opDate,
+        value_date: valDate,
+        description,
+        reference,
+        cheque_number: chequeNumber,
+        debit: isDebit ? amount : 0,
+        credit: isDebit ? 0 : amount,
+        suggested_account: suggestion.account,
+        stamp_duty: suggestion.stampDuty,
+        category: suggestion.category,
+      });
+    }
   }
 
   const totalDebit = operations.reduce((s, o) => s + (o.debit || 0), 0);
@@ -710,6 +961,63 @@ function formatSageAmount(amount: number): string {
   // FCFA amounts in Sage 100 i7 v8.01 are integer amounts without decimals
   const rounded = Math.round(clean);
   return String(rounded);
+}
+
+export type NormalizedFneSageAmounts = {
+  ht: number;
+  tva: number;
+  otherTaxes: number;
+  ttc: number;
+  isCreditNote: boolean;
+};
+
+/**
+ * Normalizes an FNE invoice's integer FCFA amounts so that every exported Sage 100
+ * piece strictly satisfies ht + tva + otherTaxes === ttc (0 FCFA imbalance).
+ */
+export function normalizeFneInvoiceAmounts(inv: {
+  total_ht?: number | string | null;
+  total_tva?: number | string | null;
+  other_taxes?: number | string | null;
+  total_ttc?: number | string | null;
+}): NormalizedFneSageAmounts {
+  const rawHt = Math.round(Number(inv.total_ht) || 0);
+  const rawTva = Math.round(Number(inv.total_tva) || 0);
+  const rawOther = Math.round(Number(inv.other_taxes) || 0);
+  const rawTtc = Math.round(Number(inv.total_ttc) || 0);
+
+  const isCreditNote = rawTtc < 0 || (rawTtc === 0 && rawHt < 0);
+
+  let ht = Math.abs(rawHt);
+  let tva = Math.abs(rawTva);
+  let otherTaxes = Math.abs(rawOther);
+  let ttc = Math.abs(rawTtc);
+
+  if (ttc === 0) {
+    ttc = ht + tva + otherTaxes;
+  }
+  if (ttc <= 0) {
+    return { ht: 0, tva: 0, otherTaxes: 0, ttc: 0, isCreditNote };
+  }
+
+  if (ht + tva + otherTaxes !== ttc) {
+    let adjustedHt = ttc - tva - otherTaxes;
+    if (adjustedHt >= 0) {
+      ht = adjustedHt;
+    } else {
+      otherTaxes = Math.max(0, ttc - tva);
+      adjustedHt = ttc - tva - otherTaxes;
+      if (adjustedHt >= 0) {
+        ht = adjustedHt;
+      } else {
+        tva = ttc;
+        otherTaxes = 0;
+        ht = 0;
+      }
+    }
+  }
+
+  return { ht, tva, otherTaxes, ttc, isCreditNote };
 }
 
 export function buildSageFormatFile(entries: SageMecgEntry[]): Buffer {

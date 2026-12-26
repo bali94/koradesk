@@ -3,9 +3,23 @@ import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
 declare const __KORA_API_BASE__: string;
 
 const MAX_SINGLE_FILE_BYTES = 100 * 1024 * 1024; // 100 Mo
-const MAX_CHUNK_BYTES = 45 * 1024 * 1024; // 45 Mo par requête (sauf si un fichier seul > 45 Mo)
-const MAX_CHUNK_FILES = 20;
+const MAX_CHUNK_BYTES = 12 * 1024 * 1024; // 12 Mo par requête pour ménager la RAM et éviter les timeouts
+const MAX_CHUNK_FILES = 10; // 10 fichiers par paquet (fluide pour 1 000 à 5 000+ factures)
+const MAX_CHUNK_RETRIES = 3;
 const BLOCKED_EXT = /\.(html?|xhtml|svg|js|mjs|cjs|ts|php|exe|bat|cmd|sh|ps1|dll|msi)$/i;
+
+const FRENCH_MONTHS = [
+  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
+  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre',
+];
+
+function periodToSubfolderName(ym: string): string {
+  const m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+  if (!m) return '';
+  const idx = parseInt(m[2], 10) - 1;
+  if (idx < 0 || idx > 11) return '';
+  return `${FRENCH_MONTHS[idx]} ${m[1]}`;
+}
 
 @Component({
   selector: 'kora-public-deposit',
@@ -82,8 +96,9 @@ const BLOCKED_EXT = /\.(html?|xhtml|svg|js|mjs|cjs|ts|php|exe|bat|cmd|sh|ps1|dll
               <div style="font-size: 26px; margin-bottom: 6px;">✅</div>
               <strong>{{ successCount }} document(s) transmis avec succès !</strong>
               <p class="muted" style="margin: 6px 0 12px; font-size: 13px;">
-                Vos pièces ont été classées directement dans votre dossier chez
-                <strong>{{ info.cabinet_name }}</strong>.
+                Vos pièces ont été classées directement dans
+                <strong>{{ lastTargetFolderName || info.folder_name }}</strong>
+                chez <strong>{{ info.cabinet_name }}</strong>.
               </p>
               <button type="button" class="btn small outline" (click)="resetForMore()">
                 + Déposer d’autres documents
@@ -108,9 +123,35 @@ const BLOCKED_EXT = /\.(html?|xhtml|svg|js|mjs|cjs|ts|php|exe|bat|cmd|sh|ps1|dll
                     type="month"
                     [disabled]="uploading"
                     [value]="periodLabel"
-                    (input)="periodLabel = $any($event.target).value"
+                    (input)="onPeriodChanged($any($event.target).value)"
                   />
                 </label>
+                <div class="full-width" style="padding: 10px 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px;">
+                  <label style="display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0 0 8px; cursor: pointer; font-weight: 600; font-size: 13px;">
+                    <input
+                      type="checkbox"
+                      style="width: auto; margin: 0;"
+                      [disabled]="uploading"
+                      [checked]="useSubfolder"
+                      (change)="useSubfolder = $any($event.target).checked; sync()"
+                    />
+                    <span>📂 Classer automatiquement dans un sous-dossier dédié (recommandé pour séparer chaque mois)</span>
+                  </label>
+                  @if (useSubfolder) {
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                      <input
+                        style="flex: 1; min-width: 200px;"
+                        [disabled]="uploading"
+                        [value]="subfolderName"
+                        (input)="subfolderName = $any($event.target).value; subfolderManuallyEdited = true"
+                        placeholder="Ex: Octobre 2026, Novembre 2026…"
+                      />
+                      <small class="muted" style="font-size: 12px;">
+                        Destination : <strong>{{ info.folder_name }} / {{ subfolderName.trim() || periodToLabel(periodLabel) || 'Dépôt' }}</strong>
+                      </small>
+                    </div>
+                  }
+                </div>
                 @if (info.has_pin) {
                   <label class="full-width" style="margin: 0;">
                     <span>🔐 Code d’accès (PIN communiqué par le cabinet) *</span>
@@ -246,8 +287,24 @@ export class PublicDepositComponent implements OnInit {
 
   depositorName = '';
   periodLabel = new Date().toISOString().slice(0, 7);
+  useSubfolder = true;
+  subfolderName = periodToSubfolderName(new Date().toISOString().slice(0, 7));
+  subfolderManuallyEdited = false;
+  lastTargetFolderName = '';
   pin = '';
   notes = '';
+
+  periodToLabel(ym: string): string {
+    return periodToSubfolderName(ym);
+  }
+
+  onPeriodChanged(nextYm: string) {
+    this.periodLabel = nextYm;
+    if (!this.subfolderManuallyEdited) {
+      this.subfolderName = periodToSubfolderName(nextYm);
+    }
+    this.sync();
+  }
   pickedFiles: File[] = [];
   dragOver = false;
   uploading = false;
@@ -303,6 +360,7 @@ export class PublicDepositComponent implements OnInit {
       if (data.default_period && /^\d{4}-\d{2}$/.test(data.default_period)) {
         this.periodLabel = data.default_period;
       }
+      this.subfolderName = periodToSubfolderName(this.periodLabel);
     } catch (e: any) {
       this.loadError = e?.message || 'Impossible de charger ce lien de dépôt.';
     } finally {
@@ -433,21 +491,42 @@ export class PublicDepositComponent implements OnInit {
         const fd = new FormData();
         fd.append('depositor_name', this.depositorName.trim());
         if (this.periodLabel.trim()) fd.append('period_label', this.periodLabel.trim());
+        const effectiveSubfolder = this.useSubfolder
+          ? this.subfolderName.trim() || periodToSubfolderName(this.periodLabel)
+          : '';
+        if (effectiveSubfolder) fd.append('subfolder_name', effectiveSubfolder);
         if (this.notes.trim()) fd.append('notes', this.notes.trim());
         if (this.pin.trim()) fd.append('pin', this.pin.trim());
+        if (i < chunks.length - 1) fd.append('batch_summary_only', '1');
         for (const f of slice) {
           fd.append('files', f);
         }
 
-        let res: Response;
-        try {
-          res = await fetch(
-            `${__KORA_API_BASE__}/documents/portal/${encodeURIComponent(this.token)}/upload`,
-            { method: 'POST', body: fd },
-          );
-        } catch {
+        let res: Response | null = null;
+        for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+          try {
+            const candidate = await fetch(
+              `${__KORA_API_BASE__}/documents/portal/${encodeURIComponent(this.token)}/upload`,
+              { method: 'POST', body: fd },
+            );
+            if (candidate.status >= 500 || candidate.status === 429) {
+              if (attempt < MAX_CHUNK_RETRIES) {
+                await new Promise((r) => setTimeout(r, attempt * 1500));
+                continue;
+              }
+            }
+            res = candidate;
+            break;
+          } catch {
+            if (attempt < MAX_CHUNK_RETRIES) {
+              await new Promise((r) => setTimeout(r, attempt * 1500));
+              continue;
+            }
+          }
+        }
+        if (!res) {
           throw new Error(
-            `Connexion interrompue au paquet ${i + 1}/${chunks.length} (${totalUploaded} fichier(s) déjà transmis). Vérifiez votre connexion internet et renvoyez les fichiers restants.`,
+            `Connexion interrompue au paquet ${i + 1}/${chunks.length} après ${MAX_CHUNK_RETRIES} tentatives (${totalUploaded} fichier(s) déjà transmis). Vérifiez votre connexion internet et renvoyez les fichiers restants.`,
           );
         }
 
@@ -457,12 +536,10 @@ export class PublicDepositComponent implements OnInit {
           if (res.status === 413 || /file too large/i.test(msg)) {
             msg = 'Paquet ou fichier trop volumineux (limite 100 Mo par fichier).';
           } else if (res.status === 403) {
-            // PIN incorrect ou lien expiré : arrêter tout de suite avec le vrai message
             throw new Error(msg || 'Accès refusé (code PIN incorrect ou lien expiré).');
           } else if (!msg) {
             msg = `Erreur serveur HTTP ${res.status} au paquet ${i + 1}/${chunks.length}.`;
           }
-          // Pour une erreur sur un paquet, on signale clairement les fichiers concernés
           for (const f of slice) {
             this.skippedItems = [...this.skippedItems, { filename: f.name, reason: msg }];
           }
@@ -472,11 +549,17 @@ export class PublicDepositComponent implements OnInit {
         }
 
         totalUploaded += Number(data?.uploaded) || 0;
+        if (data?.target_folder_name) {
+          this.lastTargetFolderName = data.target_folder_name;
+        }
         if (Array.isArray(data?.skipped) && data.skipped.length) {
           this.skippedItems = [...this.skippedItems, ...data.skipped];
         }
         this.uploadSentCount += slice.length;
         this.sync();
+        if (i < chunks.length - 1) {
+          await new Promise((r) => setTimeout(r, 80));
+        }
       }
 
       if (totalUploaded > 0) {

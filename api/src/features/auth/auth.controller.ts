@@ -13,19 +13,22 @@ export class AuthController {
   async login(
     @Body()
     body: any,
+    @Req()
+    req: any,
     @Res({
       passthrough: true,
     })
     res: any,
   ) {
-    return this.service.login(body, res);
+    return this.service.login(body, res, req);
   }
   @Post('2fa/verify-login')
   async verifyLogin2fa(
     @Body() body: any,
+    @Req() req: any,
     @Res({ passthrough: true }) res: any,
   ) {
-    return this.service.verifyLogin2fa(body, res);
+    return this.service.verifyLogin2fa(body, res, req);
   }
   @Post('2fa/setup')
   @UseGuards(SessionGuard)

@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
-import { mkdir, copyFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises';
 import { angularResources } from './scripts/angular-resources.mjs';
 await mkdir('dist', { recursive: true });
 const apiBase = (process.env.KORA_API_BASE ?? '/api').replace(/\/$/, '');
@@ -73,3 +74,29 @@ for (const optFile of [
     await copyFile('web/' + optFile, 'dist/' + optFile);
   } catch {}
 }
+
+// Auto content-hash cache-busting on every build (eliminates stale browser / Cloudflare / PWA cache)
+const [mainJsBuf, stylesCssBuf, liveCssBuf] = await Promise.all([
+  readFile('dist/main.js'),
+  readFile('dist/styles.css').catch(() => Buffer.alloc(0)),
+  readFile('dist/live.css').catch(() => Buffer.alloc(0)),
+]);
+const buildHash = createHash('sha256')
+  .update(mainJsBuf)
+  .update(stylesCssBuf)
+  .update(liveCssBuf)
+  .digest('hex')
+  .slice(0, 10);
+
+const html = await readFile('dist/index.html', 'utf8');
+await writeFile(
+  'dist/index.html',
+  html.replace(/\?v=[a-zA-Z0-9_-]+/g, `?v=${buildHash}`),
+  'utf8',
+);
+const sw = await readFile('dist/sw.js', 'utf8');
+await writeFile(
+  'dist/sw.js',
+  sw.replace(/koradesk-v[a-zA-Z0-9_-]+/g, `koradesk-v${buildHash}`),
+  'utf8',
+);

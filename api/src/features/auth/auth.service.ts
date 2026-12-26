@@ -1,6 +1,7 @@
 import { SessionRequest } from '../../core/request.types';
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   Optional,
   UnauthorizedException,
@@ -103,13 +104,71 @@ export class AuthService {
     };
   }
 
-  async login(body: any, res: any) {
+  private extractClientSubdomain(req?: any): string {
+    const rawHost = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase()
+      .split(':')[0];
+    if (!rawHost.endsWith('.koradesk.net')) return '';
+    const sub = rawHost.slice(0, -'.koradesk.net'.length);
+    if (!sub || sub.includes('.') || ['www', 'app', 'api', 'admin'].includes(sub)) return '';
+    return sub;
+  }
+
+  private async assertSubdomainAccess(req: any, userId: string): Promise<void> {
+    const slug = this.extractClientSubdomain(req);
+    if (!slug) return;
+    const targetRes = await this.db.query(
+      `SELECT o.id, o.name, w.slug
+       FROM organisation_websites w
+       JOIN organisations o ON o.id = w.organisation_id
+       WHERE w.slug = $1
+       LIMIT 1`,
+      [slug],
+    );
+    const targetOrg = targetRes.rows[0];
+    if (!targetOrg) {
+      throw new ForbiddenException(
+        `Aucun espace client ne correspond à l’adresse « ${slug}.koradesk.net ».`,
+      );
+    }
+    const memberRes = await this.db.query(
+      `SELECT 1 FROM memberships WHERE organisation_id = $1 AND user_id = $2 LIMIT 1`,
+      [targetOrg.id, userId],
+    );
+    if (memberRes.rowCount) return;
+
+    const userOrgRes = await this.db.query(
+      `SELECT o.name, w.slug
+       FROM memberships m
+       JOIN organisations o ON o.id = m.organisation_id
+       LEFT JOIN organisation_websites w ON w.organisation_id = o.id
+       WHERE m.user_id = $1
+       ORDER BY o.created_at ASC
+       LIMIT 1`,
+      [userId],
+    );
+    const userSlug = userOrgRes.rows[0]?.slug;
+    if (userSlug) {
+      throw new ForbiddenException(
+        `Ce compte n’appartient pas à l’espace « ${targetOrg.name} ». Veuillez vous connecter sur votre espace dédié : https://${userSlug}.koradesk.net`,
+      );
+    }
+    throw new ForbiddenException(
+      `Ce compte n’appartient pas à l’espace « ${targetOrg.name} ». Connectez-vous depuis https://app.koradesk.net`,
+    );
+  }
+
+  async login(body: any, res: any, req?: any) {
     const email = text(body.email, 254).toLowerCase(),
       password = text(body.password, 128);
     const row = (await this.db.query('SELECT * FROM users WHERE email=$1', [email])).rows[0];
     const dummy = '00000000000000000000000000000000:' + '00'.repeat(64);
     const match = await passwordMatches(password, row?.password_hash ?? dummy);
     if (!row || !match) throw new UnauthorizedException('Invalid credentials');
+
+    await this.assertSubdomainAccess(req, row.id);
 
     if (row.totp_enabled && row.totp_secret) {
       return {
@@ -121,7 +180,7 @@ export class AuthService {
     return this.issueSession(row.id, res);
   }
 
-  async verifyLogin2fa(body: any, res: any) {
+  async verifyLogin2fa(body: any, res: any, req?: any) {
     const challenge = String(body?.challenge_token || '');
     const code = String(body?.code || '').trim();
     const userId = verify2faChallenge(challenge);
@@ -132,6 +191,8 @@ export class AuthService {
     if (!row || !row.totp_enabled || !row.totp_secret) {
       throw new UnauthorizedException('Authentification 2FA invalide.');
     }
+
+    await this.assertSubdomainAccess(req, row.id);
 
     const secret = decryptTotpSecret(row.totp_secret);
     if (!secret) throw new UnauthorizedException('Configuration 2FA corrompue.');
@@ -244,9 +305,10 @@ export class AuthService {
     return req.user;
   }
   async organisations(req: SessionRequest) {
-    return (
+    const slug = this.extractClientSubdomain(req);
+    const rows = (
       await this.db.query(
-        `SELECT o.id, o.name, o.sector, m.role, w.slug
+        `SELECT o.id, o.name, o.sector, o.enabled_modules, m.role, w.slug
          FROM memberships m
          JOIN organisations o ON o.id = m.organisation_id
          LEFT JOIN organisation_websites w ON w.organisation_id = o.id
@@ -254,5 +316,9 @@ export class AuthService {
         [req.user.id],
       )
     ).rows;
+    if (slug) {
+      return rows.filter((r: any) => String(r.slug || '').toLowerCase() === slug);
+    }
+    return rows;
   }
 }

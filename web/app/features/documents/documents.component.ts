@@ -20,7 +20,7 @@ const ACCOUNTING_DEFAULT_SUBFOLDERS: Array<{ name: string; folder_kind: string; 
   {
     name: 'Relevés Bancaires',
     folder_kind: 'bank',
-    description: 'Relevés bancaires, rapprochements et écritures banque',
+    description: 'Relevés bancaires, analyses et écritures banque',
   },
   {
     name: 'Lettres de mission',
@@ -83,6 +83,7 @@ export class DocumentsComponent implements OnInit, OnDestroy {
   draftClientName = '';
   draftDescription = '';
   draftAccessScope: 'all' | 'restricted' = 'all';
+  existingClientProfiles: any[] = [];
 
   /* --- Sous-dossiers automatiques à la création d'un client (cabinet comptable) --- */
   draftSubfolders: SubfolderDraft[] = [];
@@ -189,7 +190,13 @@ export class DocumentsComponent implements OnInit, OnDestroy {
 
   ngOnInit() {
     this.resetDraftSubfolders();
-    void this.loadFolders(1);
+    if (this.vm.pendingOpenFolderId) {
+      const targetId = this.vm.pendingOpenFolderId;
+      this.vm.pendingOpenFolderId = null;
+      void this.openFolder({ id: targetId }, 1);
+    } else {
+      void this.loadFolders(1);
+    }
   }
 
   ngOnDestroy() {
@@ -563,6 +570,30 @@ export class DocumentsComponent implements OnInit, OnDestroy {
     this.resetDraftSubfolders();
     this.showFolderForm = !this.showFolderForm;
     this.error = '';
+    if (this.showFolderForm && this.vm.isAccountingOrg) {
+      void this.loadExistingClientProfiles();
+    }
+    this.sync();
+  }
+
+  async loadExistingClientProfiles() {
+    try {
+      const data = await this.vm.api('accounting/clients');
+      this.existingClientProfiles = Array.isArray(data?.items) ? data.items : [];
+      this.sync();
+    } catch {
+      this.existingClientProfiles = [];
+    }
+  }
+
+  pickExistingClientProfile(profileId: string) {
+    const prof = this.existingClientProfiles.find((p) => p.id === profileId);
+    if (!prof) return;
+    this.draftName = prof.client_name || '';
+    this.draftClientName = prof.client_name || '';
+    this.draftDescription = [prof.activity_sector, prof.client_ncc ? `NCC : ${prof.client_ncc}` : '']
+      .filter(Boolean)
+      .join(' · ');
     this.sync();
   }
 

@@ -13,12 +13,38 @@
         <fieldset [disabled]="vm.busy">
           <label>Nom de l’organisation<input name="organisation" required maxlength="150" /></label>
           <label
-            >Secteur<select name="sector">
+            >Secteur<select name="sector" (change)="onCreateSectorChange($any($event.target).value)">
               @for (s of vm.sectors; track s.id) {
                 <option [value]="s.id">{{ s.label }}</option>
               }
             </select></label
           >
+          <div style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; margin: 10px 0;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <strong style="font-size: 13px;">🧩 Modules activés pour cette organisation</strong>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button type="button" class="admin-btn-action" (click)="applyCreatePreset('cabinet_pure')">💼 Pack Cabinet pur</button>
+                <button type="button" class="admin-btn-action" (click)="applyCreatePreset('cabinet_team')">💼 Cabinet + Messagerie</button>
+                <button type="button" class="admin-btn-action" (click)="applyCreatePreset('all')">✅ Tous les modules</button>
+              </div>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+              @for (m of modulesCatalog; track m.key) {
+                <label style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px; padding: 6px 10px; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12.5px; cursor: pointer; margin: 0;">
+                  <input
+                    type="checkbox"
+                    style="width: auto; margin: 0;"
+                    [checked]="createModules.includes(m.key)"
+                    (change)="toggleCreateModule(m.key, $any($event.target).checked)"
+                  />
+                  <span>{{ m.label }}</span>
+                </label>
+              }
+            </div>
+            <small class="muted" style="display: block; margin-top: 6px; font-size: 11.5px;">
+              L’onglet <strong>Équipe</strong> reste toujours accessible à l’administrateur pour gérer ses collaborateurs.
+            </small>
+          </div>
           <label style="display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; cursor: pointer;">
             <input
               type="checkbox"
@@ -192,12 +218,56 @@
                     </div>
                   </td>
                 </tr>
+                <tr class="editing">
+                  <td colspan="7" style="background: #f8fafc; border-top: 1px dashed #cbd5e1; padding: 12px 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+                      <strong style="font-size: 12.5px; color: #0f172a;">🧩 Modules activés pour « {{ editName || o.name }} » ({{ editModules.length }})</strong>
+                      <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <button type="button" class="admin-btn-action" (click)="applyEditPreset('cabinet_pure')">💼 Pack Cabinet pur</button>
+                        <button type="button" class="admin-btn-action" (click)="applyEditPreset('cabinet_team')">💼 Cabinet + Messagerie</button>
+                        <button type="button" class="admin-btn-action" (click)="applyEditPreset('all')">✅ Tous les modules</button>
+                        <button
+                          type="button"
+                          class="admin-btn-action primary"
+                          [disabled]="savingId === o.id || vm.busy"
+                          (click)="saveModulesOnly(o)"
+                        >
+                          @if (savingId === o.id) {
+                            <span class="kora-spinner kora-spinner-xs kora-spinner-white"></span>
+                          } @else {
+                            💾 Enregistrer les modules
+                          }
+                        </button>
+                      </div>
+                    </div>
+                    <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                      @for (m of modulesCatalog; track m.key) {
+                        <label style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px; padding: 5px 10px; background: #fff; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 12px; cursor: pointer; margin: 0;">
+                          <input
+                            type="checkbox"
+                            style="width: auto; margin: 0;"
+                            [checked]="editModules.includes(m.key)"
+                            (change)="toggleEditModule(m.key, $any($event.target).checked)"
+                          />
+                          <span>{{ m.label }}</span>
+                        </label>
+                      }
+                    </div>
+                  </td>
+                </tr>
               } @else {
                 <!-- Standard Display Row -->
                 <tr>
                   <td class="admin-org-cell">
                     <strong>{{ o.name }}</strong>
                     <small>Créée le {{ formatDate(o.created_at) }} · ID: {{ o.id.slice(0, 8) }}…</small>
+                    <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px;">
+                      @for (mk of effectiveModules(o); track mk) {
+                        <span style="font-size: 10.5px; padding: 2px 6px; border-radius: 999px; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; font-weight: 600;">
+                          {{ moduleShortLabel(mk) }}
+                        </span>
+                      }
+                    </div>
                   </td>
                   <td>
                     <span style="font-size: 12.5px; color: #475569;">{{ sectorLabel(o.sector) }}</span>

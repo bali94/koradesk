@@ -14,7 +14,10 @@
       🧾 Factures FNE
     </button>
     <button class="subtab-btn" [class.active]="activeTab === 'bank'" (click)="selectSubTab('bank')">
-      🏦 Relevés &amp; Rapprochement
+      🏦 Relevés Bancaires
+    </button>
+    <button class="subtab-btn" [class.active]="activeTab === 'balances'" (click)="selectSubTab('balances')">
+      ⚖️ Balances → Sage
     </button>
   </div>
 
@@ -51,7 +54,7 @@
             </div>
           </div>
         </div>
-        <button type="button" class="btn small outline" (click)="showCabinetSettings = !showCabinetSettings">
+        <button type="button" class="btn small outline" (click)="toggleCabinetSettings()">
           {{ showCabinetSettings ? 'Fermer' : '⚙️ Logo & Profil du Cabinet' }}
         </button>
       </div>
@@ -161,7 +164,7 @@
           <button type="button" class="btn small outline" (click)="openNewClientProfileForm()">
             + Nouveau profil client
           </button>
-          <button type="button" class="btn small outline" (click)="showClientProfiles = !showClientProfiles">
+          <button type="button" class="btn small outline" (click)="toggleClientProfiles()">
             {{ showClientProfiles ? 'Fermer' : '👥 Gérer les clients' }}
           </button>
         </div>
@@ -229,11 +232,11 @@
                       <span>🖼️ Photos de l’entreprise (1 à 3 images)</span>
                       <span class="muted" style="font-size: 11.5px;">{{ cpImages.length }}/3</span>
                     </div>
-                    <div class="letter-media-row">
+                    <div class="client-gallery-row">
                       @for (img of cpImages; track img.id; let idx = $index) {
-                        <div class="client-photo-item">
+                        <div class="client-gallery-thumb">
                           <img [src]="img.url" alt="Photo client" />
-                          <button type="button" class="photo-remove-btn" title="Retirer" (click)="removeProfileImage(idx)">×</button>
+                          <button type="button" class="thumb-remove-btn" title="Retirer" (click)="removeProfileImage(idx)">✕</button>
                         </div>
                       }
                       @if (cpImages.length < 3) {
@@ -402,14 +405,19 @@
                       <div class="muted" style="font-size: 11.5px;">{{ c.activity_sector || '—' }}</div>
                     </td>
                     <td style="font-size: 12px; white-space: nowrap;">
-                      {{ c.logo_url ? '🏷️ Logo ✓' : 'Sans logo' }} · 🖼️ {{ c.images?.length || 0 }}/3
+                      <div>{{ c.logo_url ? '🏷️ Logo ✓' : 'Sans logo' }} · 🖼️ {{ c.images?.length || 0 }}/3</div>
+                      @if (c.folder_id) {
+                        <div style="margin-top: 3px;">
+                          <span class="status-badge green" style="font-size: 11px;">🗂️ Dossier lié ({{ c.folder_file_count || 0 }})</span>
+                        </div>
+                      }
                     </td>
                     <td style="text-align: right; white-space: nowrap;">
                       <button
                         type="button"
                         class="kora-menu-trigger"
                         [class.open]="openActionMenuKey === 'client:' + c.id"
-                        (click)="toggleActionMenu('client:' + c.id, $event, 150)"
+                        (click)="toggleActionMenu('client:' + c.id, $event, 190)"
                       >
                         Actions <span class="kora-menu-caret">▾</span>
                       </button>
@@ -429,6 +437,15 @@
                           >
                             <span>📄</span> Créer une lettre de mission
                           </button>
+                          @if (c.folder_id) {
+                            <button
+                              type="button"
+                              class="kora-dropdown-item primary"
+                              (click)="closeActionMenu(); vm.openDocumentFolder(c.folder_id)"
+                            >
+                              <span>🗂️</span> Ouvrir son dossier client
+                            </button>
+                          }
                           <button
                             type="button"
                             class="kora-dropdown-item"
@@ -736,7 +753,7 @@
                 </div>
               </div>
               <div style="display: flex; gap: 8px;">
-                <button type="button" class="btn small outline" (click)="showGeneralConditions = !showGeneralConditions">
+                <button type="button" class="btn small outline" (click)="toggleGeneralConditions()">
                   {{ showGeneralConditions ? 'Masquer les 14 articles' : '✏️ Personnaliser les clauses' }}
                 </button>
                 @if (showGeneralConditions) {
@@ -1109,7 +1126,7 @@
         <button
           type="button"
           class="admin-btn-action"
-          (click)="showSageConfig = !showSageConfig"
+          (click)="toggleSageConfig()"
         >
           ⚙️ Paramètres Sage 100 i7 ({{ sageExportOpts.journalPurchase }} · {{ sageExportOpts.accountLength }} ch.{{ sageExportOpts.includeTiers ? ' · Tiers' : '' }})
         </button>
@@ -1239,12 +1256,28 @@
                 <td style="white-space: nowrap;">{{ formatFcfa(b.total_ht) }}</td>
                 <td style="white-space: nowrap;">{{ formatFcfa(b.total_tva) }}</td>
                 <td style="white-space: nowrap;"><strong>{{ formatFcfa(b.total_ttc) }}</strong></td>
-                <td>
+                <td (click)="$event.stopPropagation()">
                   @if (b.duplicates_count > 0) {
-                    <span class="tag urgent">{{ b.duplicates_count }} doublon(s)</span>
+                    <button
+                      type="button"
+                      class="tag urgent"
+                      style="border: none; cursor: pointer; margin-right: 4px;"
+                      title="Voir les factures en anomalie"
+                      (click)="openFneBatch(b.id, 1, 'anomalies')"
+                    >
+                      ⚠️ {{ b.duplicates_count }} doublon(s)
+                    </button>
                   }
                   @if (b.alerts_count > 0) {
-                    <span class="tag">{{ b.alerts_count }} alerte(s)</span>
+                    <button
+                      type="button"
+                      class="tag"
+                      style="border: 1px solid #f59e0b; background: #fffbeb; color: #b45309; cursor: pointer;"
+                      title="Voir les factures en anomalie"
+                      (click)="openFneBatch(b.id, 1, 'anomalies')"
+                    >
+                      ⚠️ {{ b.alerts_count }} alerte(s)
+                    </button>
                   }
                   @if (!b.duplicates_count && !b.alerts_count) {
                     <span class="status-badge green">✓ OK</span>
@@ -1322,6 +1355,16 @@
                       >
                         <span>📑</span> Exporter Rapport Analyse (.pdf)
                       </button>
+                      @if (b.alerts_count > 0 || b.duplicates_count > 0) {
+                        <button
+                          type="button"
+                          class="kora-dropdown-item"
+                          [disabled]="fneDownloadingAnomaliesPdfId === b.id"
+                          (click)="closeActionMenu(); downloadFneAnomaliesPdf(b)"
+                        >
+                          <span>⚠️</span> Exporter Rapport Anomalies (.pdf)
+                        </button>
+                      }
                       <button
                         type="button"
                         class="kora-dropdown-item"
@@ -1388,6 +1431,19 @@
             >
               📋 Factures &amp; Imputations ({{ fneInvoicesTotal }})
             </button>
+            @if (fneAnomaliesCounts.total > 0) {
+              <button
+                type="button"
+                class="letter-filter-pill"
+                [class.active]="fneBatchView === 'anomalies'"
+                style="border-color: #f59e0b; color: #92400e; background: #fffbeb;"
+                [style.background]="fneBatchView === 'anomalies' ? '#b45309' : '#fffbeb'"
+                [style.color]="fneBatchView === 'anomalies' ? '#fff' : '#92400e'"
+                (click)="switchFneBatchView('anomalies')"
+              >
+                ⚠️ Anomalies à vérifier ({{ fneAnomaliesCounts.total }})
+              </button>
+            }
             <button
               type="button"
               class="letter-filter-pill"
@@ -1865,7 +1921,7 @@
                 <!-- 6. Audit Fiscal DGI, Concentration 80/20 & Croisement FNE <-> Banque -->
                 @if (fneAnalysis.audit_insights) {
                   <div class="fne-analysis-block">
-                    <h5>🛡️ 6. Audit Fiscal DGI, Concentration &amp; Rapprochement Banque</h5>
+                    <h5>🛡️ 6. Audit Fiscal DGI, Concentration &amp; Croisement Banque</h5>
                     <div class="fne-kpi-grid" style="margin-bottom: 10px;">
                       <div class="fne-kpi-card" [class.kpi-due]="fneAnalysis.audit_insights.cash_risk_count === 0">
                         <span class="fne-kpi-label">SEUIL ESPÈCES DGI (≥ 250 000 F)</span>
@@ -2002,6 +2058,31 @@
               <div class="kora-skeleton-line short"></div>
             </div>
           } @else {
+          @if (fneBatchView === 'invoices') {
+            @if (fneAnomaliesCounts.total > 0) {
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 8px;">
+                <div style="font-size: 13px; color: #92400e;">
+                  <strong>⚠️ {{ fneAnomaliesCounts.total }} facture(s) en anomalie détectée(s)</strong> sur l’ensemble de ce lot
+                  (@if (fneAnomaliesCounts.duplicates) { <strong>{{ fneAnomaliesCounts.duplicates }}</strong> doublon(s) }
+                  @if (fneAnomaliesCounts.duplicates && (fneAnomaliesCounts.assets || fneAnomaliesCounts.arithmetic)) { · }
+                  @if (fneAnomaliesCounts.assets) { <strong>{{ fneAnomaliesCounts.assets }}</strong> immobilisation(s) }
+                  @if (fneAnomaliesCounts.assets && fneAnomaliesCounts.arithmetic) { · }
+                  @if (fneAnomaliesCounts.arithmetic) { <strong>{{ fneAnomaliesCounts.arithmetic }}</strong> écart(s) de calcul }).
+                </div>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                  <button
+                    type="button"
+                    class="admin-btn-action primary"
+                    (click)="openFneInvoicePreview(fneAnomalies[0], fneAnomalies, 'Anomalie')"
+                  >
+                    👁️ Inspecter les anomalies (1 / {{ fneAnomalies.length }})
+                  </button>
+                  <button type="button" class="admin-btn-action" (click)="scrollToAnomaliesSection()">
+                    Voir le tableau ↓
+                  </button>
+                </div>
+              </div>
+            }
           @if (vm.canManage && selectedFneInvoiceIds.size > 0) {
             <div class="kora-bulk-bar" style="margin-bottom: 8px;">
               <span><strong>{{ selectedFneInvoiceIds.size }}</strong> facture(s) FNE sélectionnée(s)</span>
@@ -2041,9 +2122,7 @@
                   <th>Compte Charge/Immo</th>
                   <th>Compte Tiers</th>
                   <th>Contrôle</th>
-                  @if (vm.canManage) {
-                    <th style="text-align: right;">Action</th>
-                  }
+                  <th style="text-align: right;">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -2069,9 +2148,45 @@
                       <div class="muted" style="font-size: 11.5px;">NCC : {{ inv.direction === 'sale' ? inv.client_ncc : inv.supplier_ncc }}</div>
                     </td>
                     <td style="white-space: nowrap; font-size: 12.5px;">
-                      HT: {{ formatFcfa(inv.total_ht) }}<br/>
-                      TVA: {{ formatFcfa(inv.total_tva) }}<br/>
-                      <strong>TTC: {{ formatFcfa(inv.total_ttc) }}</strong>
+                      @if (editingFneAmountsId === inv.id) {
+                        <div style="display: grid; grid-template-columns: auto 96px; gap: 4px 6px; align-items: center;">
+                          <span class="muted" style="font-size: 11px;">HT</span>
+                          <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right;" [value]="draftFneAmounts.total_ht" (input)="draftFneAmounts.total_ht = +$any($event.target).value" />
+                          <span class="muted" style="font-size: 11px;">TVA</span>
+                          <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right;" [value]="draftFneAmounts.total_tva" (input)="draftFneAmounts.total_tva = +$any($event.target).value" />
+                          <span class="muted" style="font-size: 11px;">Autres</span>
+                          <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right;" [value]="draftFneAmounts.other_taxes" (input)="draftFneAmounts.other_taxes = +$any($event.target).value" />
+                          <span style="font-size: 11px; font-weight: 700;">TTC</span>
+                          <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right; font-weight: 700;" [value]="draftFneAmounts.total_ttc" (input)="draftFneAmounts.total_ttc = +$any($event.target).value" />
+                        </div>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 5px;">
+                          <small [style.color]="draftAmountsGap === 0 ? '#15803d' : '#b45309'" style="font-size: 10.5px; font-weight: 700;">
+                            {{ draftAmountsGap === 0 ? '✓ Équilibré' : 'Écart : ' + formatFcfa(draftAmountsGap) }}
+                          </small>
+                          <div style="display: inline-flex; gap: 4px;">
+                            <button type="button" class="admin-btn-action primary" style="padding: 2px 7px; font-size: 11px;" [disabled]="savingFneAmountsId === inv.id" (click)="saveFneAmounts(inv)">
+                              {{ savingFneAmountsId === inv.id ? '…' : '💾' }}
+                            </button>
+                            <button type="button" class="admin-btn-action" style="padding: 2px 6px; font-size: 11px;" (click)="cancelEditFneAmounts()">✕</button>
+                          </div>
+                        </div>
+                      } @else {
+                        HT: {{ formatFcfa(inv.total_ht) }}<br/>
+                        TVA: {{ formatFcfa(inv.total_tva) }}<br/>
+                        @if (inv.other_taxes) {
+                          Autres: {{ formatFcfa(inv.other_taxes) }}<br/>
+                        }
+                        <strong>TTC: {{ formatFcfa(inv.total_ttc) }}</strong>
+                        <button
+                          type="button"
+                          class="admin-btn-action"
+                          style="padding: 1px 5px; font-size: 11px; margin-left: 4px;"
+                          title="Modifier HT / TVA / Autres taxes / TTC"
+                          (click)="startEditFneAmounts(inv)"
+                        >
+                          ✏️
+                        </button>
+                      }
                     </td>
                     <td>
                       <span class="tag">{{ inv.tva_rate }}%</span>
@@ -2107,11 +2222,21 @@
                         <div class="muted" style="font-size: 11px; margin-top: 3px;">{{ inv.notes }}</div>
                       }
                     </td>
-                    @if (vm.canManage) {
-                      <td style="text-align: right;">
-                        <button type="button" class="admin-btn-action danger" title="Supprimer cette facture" (click)="deleteFneInvoice(inv)">🗑️</button>
-                      </td>
-                    }
+                    <td style="text-align: right; white-space: nowrap;">
+                      <div style="display: inline-flex; gap: 5px; align-items: center;">
+                        <button
+                          type="button"
+                          class="admin-btn-action"
+                          title="Aperçu de la facture FNE"
+                          (click)="openFneInvoicePreview(inv)"
+                        >
+                          👁️ Aperçu
+                        </button>
+                        @if (vm.canManage) {
+                          <button type="button" class="admin-btn-action danger" title="Supprimer cette facture" (click)="deleteFneInvoice(inv)">🗑️</button>
+                        }
+                      </div>
+                    </td>
                   </tr>
                 }
               </tbody>
@@ -2126,6 +2251,227 @@
             </div>
           }
           }
+
+          <!-- TABLEAU DÉDIÉ AUX ANOMALIES FNE (visible en bas de Factures ET dans l'onglet Anomalies) -->
+          @if (fneAnomaliesCounts.total > 0 && (fneBatchView === 'anomalies' || fneBatchView === 'invoices')) {
+            <div
+              id="fne-anomalies-panel"
+              style="margin-top: 18px; padding: 14px; background: #fffbeb; border: 1.5px solid #f59e0b; border-radius: 10px;"
+            >
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                <div>
+                  <h4 style="margin: 0; color: #92400e; font-size: 15px;">
+                    ⚠️ Factures avec anomalies à vérifier ({{ filteredFneAnomalies.length }} / {{ fneAnomaliesCounts.total }})
+                  </h4>
+                  <small style="color: #78350f;">
+                    Toutes les factures présentant un doublon, une alerte d’immobilisation ou un écart HT + TVA ≠ TTC sont regroupées ici avec aperçu instantané.
+                  </small>
+                </div>
+                @if (filteredFneAnomalies.length > 0) {
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button
+                      type="button"
+                      class="btn small outline"
+                      style="background: #fff;"
+                      [disabled]="fneDownloadingAnomaliesPdfId === selectedFneBatch?.id"
+                      (click)="downloadFneAnomaliesPdf(selectedFneBatch)"
+                    >
+                      @if (fneDownloadingAnomaliesPdfId === selectedFneBatch?.id) {
+                        <span class="kora-spinner-sm"></span> Génération PDF…
+                      } @else {
+                        📑 Imprimer / PDF Anomalies
+                      }
+                    </button>
+                    <button
+                      type="button"
+                      class="btn small dark"
+                      (click)="openFneInvoicePreview(filteredFneAnomalies[0], filteredFneAnomalies, 'Anomalie')"
+                    >
+                      👁️ Parcourir les aperçus ({{ filteredFneAnomalies.length }})
+                    </button>
+                  </div>
+                }
+              </div>
+
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+                <button
+                  type="button"
+                  class="letter-filter-pill"
+                  [class.active]="fneAnomalyFilter === 'all'"
+                  (click)="setFneAnomalyFilter('all')"
+                >
+                  Toutes ({{ fneAnomaliesCounts.total }})
+                </button>
+                @if (fneAnomaliesCounts.duplicates > 0) {
+                  <button
+                    type="button"
+                    class="letter-filter-pill"
+                    [class.active]="fneAnomalyFilter === 'duplicates'"
+                    (click)="setFneAnomalyFilter('duplicates')"
+                  >
+                    🔁 Doublons ({{ fneAnomaliesCounts.duplicates }})
+                  </button>
+                }
+                @if (fneAnomaliesCounts.assets > 0) {
+                  <button
+                    type="button"
+                    class="letter-filter-pill"
+                    [class.active]="fneAnomalyFilter === 'assets'"
+                    (click)="setFneAnomalyFilter('assets')"
+                  >
+                    🏗️ Immobilisations ({{ fneAnomaliesCounts.assets }})
+                  </button>
+                }
+                @if (fneAnomaliesCounts.arithmetic > 0) {
+                  <button
+                    type="button"
+                    class="letter-filter-pill"
+                    [class.active]="fneAnomalyFilter === 'arithmetic'"
+                    (click)="setFneAnomalyFilter('arithmetic')"
+                  >
+                    🧮 Écarts de calcul ({{ fneAnomaliesCounts.arithmetic }})
+                  </button>
+                }
+              </div>
+
+              <div class="table-wrap" style="background: #fff; border-radius: 8px;">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Date / N° FNE</th>
+                      <th>Fournisseur / Client</th>
+                      <th>Anomalie détectée</th>
+                      <th>HT / TVA / TTC</th>
+                      <th>Compte Charge/Immo</th>
+                      <th>Compte Tiers</th>
+                      <th style="text-align: right;">Aperçu &amp; Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (a of filteredFneAnomalies; track a.id) {
+                      <tr>
+                        <td>
+                          <strong>{{ a.invoice_date || '—' }}</strong>
+                          <div class="muted" style="font-size: 11.5px;">{{ a.invoice_number || a.filename }}</div>
+                        </td>
+                        <td>
+                          <strong>{{ a.direction === 'sale' ? a.client_name : a.supplier_name }}</strong>
+                          <div class="muted" style="font-size: 11px;">NCC : {{ a.direction === 'sale' ? a.client_ncc : a.supplier_ncc }}</div>
+                        </td>
+                        <td style="font-size: 12px;">
+                          @if (a.is_duplicate) {
+                            <span class="tag urgent">🔁 Doublon FNE</span>
+                            <div class="muted" style="font-size: 11px; margin-top: 2px;">Exclu automatiquement de l’export Sage</div>
+                          }
+                          @if (a.is_asset_alert) {
+                            <span class="tag urgent" style="background: #fef3c7; color: #92400e;">🏗️ Immobilisation</span>
+                            <div class="muted" style="font-size: 11px; margin-top: 2px;">Vérifier imputation classe 2 ({{ a.account_code }})</div>
+                          }
+                          @if (!a.arithmetic_ok) {
+                            <span class="tag urgent">🧮 Écart {{ fneArithmeticGap(a) > 0 ? '+' : '' }}{{ formatFcfa(fneArithmeticGap(a)) }}</span>
+                            <div class="muted" style="font-size: 11px; margin-top: 2px;">HT + TVA = {{ formatFcfa((+a.total_ht || 0) + (+a.total_tva || 0) + (+a.other_taxes || 0)) }} vs TTC {{ formatFcfa(a.total_ttc) }}</div>
+                          }
+                          @if (a.notes) {
+                            <div class="muted" style="font-size: 11px; margin-top: 2px;">{{ a.notes }}</div>
+                          }
+                        </td>
+                        <td style="white-space: nowrap; font-size: 12px;">
+                          @if (editingFneAmountsId === a.id) {
+                            <div style="display: grid; grid-template-columns: auto 96px; gap: 4px 6px; align-items: center;">
+                              <span class="muted" style="font-size: 11px;">HT</span>
+                              <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right;" [value]="draftFneAmounts.total_ht" (input)="draftFneAmounts.total_ht = +$any($event.target).value" />
+                              <span class="muted" style="font-size: 11px;">TVA</span>
+                              <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right;" [value]="draftFneAmounts.total_tva" (input)="draftFneAmounts.total_tva = +$any($event.target).value" />
+                              <span class="muted" style="font-size: 11px;">Autres</span>
+                              <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right;" [value]="draftFneAmounts.other_taxes" (input)="draftFneAmounts.other_taxes = +$any($event.target).value" />
+                              <span style="font-size: 11px; font-weight: 700;">TTC</span>
+                              <input type="number" class="admin-table-input" style="padding: 3px 6px; font-size: 12px; text-align: right; font-weight: 700;" [value]="draftFneAmounts.total_ttc" (input)="draftFneAmounts.total_ttc = +$any($event.target).value" />
+                            </div>
+                            <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 5px;">
+                              <small [style.color]="draftAmountsGap === 0 ? '#15803d' : '#b45309'" style="font-size: 10.5px; font-weight: 700;">
+                                {{ draftAmountsGap === 0 ? '✓ Équilibré' : 'Écart : ' + formatFcfa(draftAmountsGap) }}
+                              </small>
+                              <div style="display: inline-flex; gap: 4px;">
+                                <button type="button" class="admin-btn-action primary" style="padding: 2px 7px; font-size: 11px;" [disabled]="savingFneAmountsId === a.id" (click)="saveFneAmounts(a)">
+                                  {{ savingFneAmountsId === a.id ? '…' : '💾' }}
+                                </button>
+                                <button type="button" class="admin-btn-action" style="padding: 2px 6px; font-size: 11px;" (click)="cancelEditFneAmounts()">✕</button>
+                              </div>
+                            </div>
+                          } @else {
+                            HT : {{ formatFcfa(a.total_ht) }}<br/>
+                            TVA : {{ formatFcfa(a.total_tva) }}<br/>
+                            @if (a.other_taxes) {
+                              Autres : {{ formatFcfa(a.other_taxes) }}<br/>
+                            }
+                            <strong>TTC : {{ formatFcfa(a.total_ttc) }}</strong>
+                            <button
+                              type="button"
+                              class="admin-btn-action"
+                              style="padding: 1px 5px; font-size: 11px; margin-left: 4px;"
+                              title="Modifier HT / TVA / Autres taxes / TTC"
+                              (click)="startEditFneAmounts(a)"
+                            >
+                              ✏️
+                            </button>
+                          }
+                        </td>
+                        <td>
+                          <input
+                            class="admin-table-input"
+                            style="width: 92px; font-family: monospace;"
+                            [value]="a.account_code"
+                            (change)="updateFneAccount(a, 'account_code', $any($event.target).value)"
+                          />
+                        </td>
+                        <td>
+                          <input
+                            class="admin-table-input"
+                            style="width: 112px; font-family: monospace;"
+                            [value]="a.third_party_account"
+                            (change)="updateFneAccount(a, 'third_party_account', $any($event.target).value)"
+                          />
+                        </td>
+                        <td style="text-align: right; white-space: nowrap;">
+                          <div style="display: inline-flex; gap: 5px; align-items: center;">
+                            <button
+                              type="button"
+                              class="admin-btn-action primary"
+                              title="Ouvrir l’aperçu de cette facture en anomalie"
+                              (click)="openFneInvoicePreview(a, filteredFneAnomalies, 'Anomalie')"
+                            >
+                              👁️ Aperçu
+                            </button>
+                            @if (vm.canManage) {
+                              <button
+                                type="button"
+                                class="admin-btn-action danger"
+                                title="Supprimer cette facture"
+                                (click)="deleteFneInvoice(a)"
+                              >
+                                🗑️
+                              </button>
+                            }
+                          </div>
+                        </td>
+                      </tr>
+                    } @empty {
+                      <tr>
+                        <td colspan="7" class="muted" style="text-align: center; padding: 14px;">
+                          Aucune anomalie dans cette catégorie.
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          } @else if (fneBatchView === 'anomalies') {
+            <div style="padding: 18px; text-align: center; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; color: #166534;">
+              ✓ Aucune anomalie détectée sur ce lot FNE.
+            </div>
+          }
+          }
           }
         </div>
       }
@@ -2133,11 +2479,11 @@
   }
 
   <!-- =====================================================================
-       ONGLET 3 : RELEVÉS BANCAIRES & RAPPROCHEMENT
+       ONGLET 3 : RELEVÉS BANCAIRES
        ===================================================================== -->
   @if (activeTab === 'bank') {
     <div class="card website-form-card">
-      <h3 style="margin: 0 0 10px;">Relevés Bancaires &amp; Rapprochement</h3>
+      <h3 style="margin: 0 0 10px;">Relevés Bancaires</h3>
 
       <form class="new-post-form" (submit)="importBank($event, bankFileInput)">
         <div class="form-grid">
@@ -2197,7 +2543,7 @@
         <button
           type="button"
           class="admin-btn-action"
-          (click)="showSageConfig = !showSageConfig"
+          (click)="toggleSageConfig()"
         >
           ⚙️ Paramètres Sage 100 i7 ({{ sageExportOpts.journalBank }} · {{ sageExportOpts.accountLength }} ch.)
         </button>
@@ -2308,6 +2654,14 @@
                   <div class="kora-row-actions">
                     <button
                       type="button"
+                      class="admin-btn-action"
+                      title="Aperçu du relevé bancaire"
+                      (click)="openBankStatementPreview(s)"
+                    >
+                      👁️ Aperçu
+                    </button>
+                    <button
+                      type="button"
                       class="admin-btn-action primary"
                       [disabled]="bankLoadingStatementId === s.id"
                       (click)="openBankStatement(s.id, 1, 'analysis')"
@@ -2342,9 +2696,16 @@
                       <button
                         type="button"
                         class="kora-dropdown-item"
+                        (click)="closeActionMenu(); openBankStatementPreview(s)"
+                      >
+                        <span>📄</span> Aperçu du relevé original
+                      </button>
+                      <button
+                        type="button"
+                        class="kora-dropdown-item"
                         (click)="closeActionMenu(); openBankStatement(s.id, 1, 'ops')"
                       >
-                        <span>👁️</span> Voir les opérations
+                        <span>📋</span> Voir les opérations
                       </button>
                       <button
                         type="button"
@@ -2416,22 +2777,9 @@
               <small class="muted">{{ selectedStatement.filename }} · {{ bankOpsTotal }} opération(s)</small>
             </div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <label
-                class="btn small dark upload-trigger-btn"
-                [class.dropzone-active]="reconcileDragOver"
-                (dragover)="onReconcileDragOver($event)"
-                (dragleave)="onReconcileDragLeave($event)"
-                (drop)="onReconcileDrop($event)"
-              >
-                <span>
-                  @if (reconciling) {
-                    <span class="kora-spinner-sm"></span> Rapprochement en cours…
-                  } @else {
-                    🔄 Déposer / Choisir Grand-Livre 521 (CSV)
-                  }
-                </span>
-                <input type="file" accept=".csv,text/csv" (change)="reconcileWithLedger($event)" hidden />
-              </label>
+              <button type="button" class="btn small outline" (click)="openBankStatementPreview(selectedStatement)">
+                👁️ Aperçu du relevé
+              </button>
               <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'csv')">📊 CSV</button>
               <button type="button" class="btn small outline" (click)="exportBank(selectedStatement, 'sage')">📥 Sage Ligne 100 v7 (.txt)</button>
               <button
@@ -2457,7 +2805,7 @@
               [class.active]="bankDetailView === 'ops'"
               (click)="switchBankDetailView('ops')"
             >
-              📋 Opérations &amp; Rapprochement ({{ bankOpsTotal }})
+              📋 Opérations extraites ({{ bankOpsTotal }})
             </button>
             <button
               type="button"
@@ -2917,6 +3265,659 @@
   }
 
   <!-- =====================================================================
+       ONGLET 4 : BALANCES DES COMPTES → SAGE 100 i7 & RÉVISION SYSCOHADA
+       ===================================================================== -->
+  @if (activeTab === 'balances') {
+    <div class="card website-form-card" style="margin-bottom: 14px;">
+      <div class="panel-heading" style="margin-bottom: 10px;">
+        <div>
+          <h3 style="margin: 0;">⚖️ Importer une Balance des Comptes → Sage 100 i7</h3>
+          <p class="muted" style="margin: 4px 0 0; font-size: 13px;">
+            Importez une balance PDF (Sage 100, Saari, Ciel, natif ou scanné OCR), Excel (<code>.xlsx</code>/<code>.xls</code>) ou CSV.
+            KoraDesk extrait toutes les colonnes, vérifie l’équilibre à <strong>0 FCFA</strong> et génère les écritures <strong>Sage 100 i7 v8.01 (#VER 18)</strong> (À-Nouveaux <code>AN</code>, Soldes cumulés ou Mouvements).
+          </p>
+        </div>
+      </div>
+
+      <form class="new-post-form" (submit)="importBalance($event)">
+        <div class="form-grid" style="margin-bottom: 10px;">
+          <label>
+            <span>Nom du dossier client (optionnel — détecté automatiquement dans le PDF)</span>
+            <input
+              [value]="balanceDossierName"
+              (input)="balanceDossierName = $any($event.target).value"
+              placeholder="Ex: CLAIREFONTAINE-COLLEGE YOP"
+            />
+          </label>
+        </div>
+
+        <div
+          class="dropzone-interactive"
+          [class.dropzone-active]="balanceDragOver"
+          (click)="balanceFileInput.click()"
+          (dragover)="onBalanceDragOver($event)"
+          (dragleave)="onBalanceDragLeave($event)"
+          (drop)="onBalanceDrop($event)"
+        >
+          <input
+            #balanceFileInput
+            type="file"
+            accept=".pdf,.xlsx,.xls,.csv,.tsv,.txt"
+            style="display: none;"
+            (change)="onBalanceFileSelected($event)"
+          />
+          <div class="dropzone-icon">⚖️</div>
+          @if (selectedBalanceFile) {
+            <div class="dropzone-title">{{ selectedBalanceFile.name }}</div>
+            <div class="muted" style="font-size: 12px;">
+              {{ (selectedBalanceFile.size / 1024).toFixed(1) }} Ko · Prêt pour extraction &amp; conversion Sage 100 i7
+            </div>
+          } @else {
+            <div class="dropzone-title">
+              Glissez-déposez votre Balance des comptes ici ou cliquez pour choisir un fichier
+            </div>
+            <div class="muted" style="font-size: 12px;">
+              Formats acceptés : PDF (natif ou scanné OCR · 2, 4 ou 6 colonnes), Excel (.xlsx / .xls), CSV
+            </div>
+          }
+        </div>
+
+        <div class="form-actions" style="margin-top: 10px;">
+          <button
+            type="submit"
+            class="btn dark small"
+            [disabled]="balanceImporting || !selectedBalanceFile"
+          >
+            {{ balanceImporting ? '⏳ Extraction & contrôle équilibre…' : '⚡ Analyser la balance & préparer Sage 100' }}
+          </button>
+          @if (selectedBalanceFile) {
+            <button
+              type="button"
+              class="btn small outline"
+              (click)="selectedBalanceFile = null"
+            >
+              Effacer
+            </button>
+          }
+        </div>
+      </form>
+    </div>
+
+    <!-- LISTE DES BALANCES IMPORTÉES -->
+    <div class="card website-form-card" style="margin-bottom: 14px;">
+      <div class="panel-heading" style="margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <h3 style="margin: 0;">Balances importées ({{ balancesTotal }})</h3>
+          @if (selectedBalanceIds.size) {
+            <button
+              type="button"
+              class="admin-btn-action danger"
+              [disabled]="bulkDeleting"
+              (click)="bulkDelete('balances')"
+            >
+              🗑️ Supprimer ({{ selectedBalanceIds.size }})
+            </button>
+          }
+        </div>
+      </div>
+
+      @if (balancesLoading && !balances.length) {
+        <div style="text-align: center; padding: 28px 12px;">
+          <span class="kora-spinner"></span>
+          <p class="muted" style="margin-top: 8px;">Chargement des balances…</p>
+        </div>
+      } @else if (!balances.length) {
+        <div class="muted" style="text-align: center; padding: 24px 12px;">
+          Aucune balance importée pour le moment. Déposez une balance PDF ou Excel ci-dessus pour démarrer.
+        </div>
+      } @else {
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 32px;">
+                  <input
+                    type="checkbox"
+                    [checked]="areAllSelected(selectedBalanceIds, balances)"
+                    (change)="toggleAllSelection(selectedBalanceIds, balances, $any($event.target).checked)"
+                  />
+                </th>
+                <th>Dossier / Période</th>
+                <th style="text-align: right;">Comptes</th>
+                <th style="text-align: right;">Mouvements</th>
+                <th style="text-align: right;">Résultat Net</th>
+                <th>Équilibre</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (b of balances; track b.id) {
+                <tr
+                  [class.selected-row]="selectedBalance?.id === b.id"
+                  style="cursor: pointer;"
+                  (click)="openBalance(b.id, 'accounts')"
+                >
+                  <td (click)="$event.stopPropagation()">
+                    <input
+                      type="checkbox"
+                      [checked]="selectedBalanceIds.has(b.id)"
+                      (change)="toggleSelection(selectedBalanceIds, b.id, $event)"
+                    />
+                  </td>
+                  <td>
+                    <strong>{{ b.dossier_name }}</strong>
+                    <div class="muted" style="font-size: 11.5px;">
+                      {{ b.period_label || b.filename }} · {{ b.columns_mode }} col.
+                      @if (b.pages_count > 1) { · {{ b.pages_count }} pages }
+                    </div>
+                  </td>
+                  <td style="text-align: right; font-weight: 600;">{{ b.accounts_count }}</td>
+                  <td style="text-align: right; white-space: nowrap;">
+                    {{ formatFcfa(b.total_mov_debit || b.total_close_debit) }}
+                  </td>
+                  <td style="text-align: right; white-space: nowrap; font-weight: 700;"
+                      [style.color]="b.net_result >= 0 ? '#15803d' : '#b91c1c'">
+                    {{ b.net_result >= 0 ? '+ ' : '' }}{{ formatFcfa(b.net_result) }}
+                  </td>
+                  <td>
+                    @if (b.is_balanced) {
+                      <span class="status-badge green">✓ 0 FCFA</span>
+                    } @else {
+                      <span class="tag urgent">⚠️ Écart</span>
+                    }
+                  </td>
+                  <td style="text-align: right; white-space: nowrap;" (click)="$event.stopPropagation()">
+                    <div style="display: inline-flex; gap: 5px; align-items: center;">
+                      @if (b.has_source_file) {
+                        <button
+                          type="button"
+                          class="admin-btn-action"
+                          title="Aperçu PDF original"
+                          (click)="openBalancePreview(b)"
+                        >
+                          👁️
+                        </button>
+                      }
+                      <button
+                        type="button"
+                        class="btn small dark"
+                        (click)="openBalance(b.id, 'analysis')"
+                      >
+                        📊 Analyses
+                      </button>
+                      <div class="kora-dropdown">
+                        <button
+                          type="button"
+                          class="btn small outline"
+                          (click)="toggleActionMenu('bal:' + b.id, $event)"
+                        >
+                          Actions ▾
+                        </button>
+                        @if (openActionMenuKey === 'bal:' + b.id) {
+                          <div class="kora-dropdown-menu" (click)="closeActionMenu()">
+                            <button type="button" (click)="openBalance(b.id, 'accounts')">📋 Ouvrir les comptes</button>
+                            <button type="button" (click)="exportBalance(b, 'sage')">⚙️ Exporter Sage 100 i7 (.txt)</button>
+                            <button type="button" (click)="exportBalance(b, 'csv')">📊 Exporter écritures CSV</button>
+                            <button type="button" (click)="exportBalance(b, 'balance_csv')">📥 Exporter balance CSV</button>
+                            <button type="button" (click)="downloadBalanceAnalysisPdf(b)">📑 Rapport Révision PDF</button>
+                            <button type="button" (click)="openSaveToFolderModal('balance', b)">🗂️ Enregistrer dans un dossier</button>
+                            <button type="button" class="danger" (click)="deleteBalance(b)">🗑️ Supprimer</button>
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </div>
+
+    <!-- DÉTAIL DE LA BALANCE SÉLECTIONNÉE -->
+    @if (selectedBalance) {
+      <div class="card website-form-card">
+        <div class="panel-heading" style="margin-bottom: 12px; gap: 10px; flex-wrap: wrap;">
+          <div>
+            <h3 style="margin: 0;">
+              ⚖️ {{ selectedBalance.dossier_name }}
+              @if (selectedBalance.period_label) {
+                <span class="tag" style="margin-left: 6px;">{{ selectedBalance.period_label }}</span>
+              }
+            </h3>
+            <div class="muted" style="font-size: 12.5px; margin-top: 3px;">
+              {{ selectedBalance.accounts_count }} comptes extraits · {{ selectedBalance.source_software || 'Balance' }}
+              · {{ selectedBalance.is_balanced ? '✓ Équilibre général vérifié à 0 FCFA' : '⚠️ Déséquilibre détecté' }}
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="balanceView === 'accounts'"
+              (click)="balanceView = 'accounts'"
+            >
+              📋 Comptes &amp; Export Sage ({{ balanceAccounts.length }})
+            </button>
+            <button
+              type="button"
+              class="letter-filter-pill"
+              [class.active]="balanceView === 'analysis'"
+              (click)="balanceView = 'analysis'"
+            >
+              📊 Analyses SYSCOHADA &amp; Révision
+              @if (balanceAnalysis?.alerts?.length) {
+                <span class="tag urgent" style="margin-left: 4px; font-size: 11px;">{{ balanceAnalysis.alerts.length }}</span>
+              }
+            </button>
+            @if (selectedBalance.has_source_file) {
+              <button
+                type="button"
+                class="btn small outline"
+                (click)="openBalancePreview(selectedBalance)"
+              >
+                👁️ Aperçu PDF
+              </button>
+            }
+            <button
+              type="button"
+              class="btn small outline"
+              (click)="openSaveToFolderModal('balance', selectedBalance)"
+            >
+              🗂️ Dossier
+            </button>
+          </div>
+        </div>
+
+        <!-- VUE 1 : PARAMÈTRES D'EXPORT SAGE 100 i7 + TABLEAU DES COMPTES -->
+        @if (balanceView === 'accounts') {
+          <div style="padding: 12px 14px; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 10px; margin-bottom: 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+              <strong style="color: #0c4a6e; font-size: 13.5px;">
+                ⚙️ Export Sage 100 Comptabilité i7 v8.01 (#VER 18 — Équilibré à 0 FCFA)
+              </strong>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button
+                  type="button"
+                  class="btn small dark"
+                  [disabled]="busy"
+                  (click)="exportBalance(selectedBalance, 'sage')"
+                >
+                  ⚙️ Télécharger Sage 100 i7 (.txt)
+                </button>
+                <button
+                  type="button"
+                  class="btn small outline"
+                  [disabled]="busy"
+                  (click)="exportBalance(selectedBalance, 'csv')"
+                >
+                  📊 CSV Écritures
+                </button>
+                <button
+                  type="button"
+                  class="btn small outline"
+                  [disabled]="busy"
+                  (click)="exportBalance(selectedBalance, 'balance_csv')"
+                >
+                  📥 CSV Balance
+                </button>
+              </div>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px;">
+              <label style="margin: 0;">
+                <span style="font-size: 11.5px;">Mode d’import Sage</span>
+                <select
+                  [value]="balanceSageOpts.mode"
+                  (change)="onBalanceSageModeChange($any($event.target).value)"
+                >
+                  <option value="an">À-Nouveaux d’ouverture (AN : Bilan Cl.1–5 + Résultat)</option>
+                  <option value="soldes">Soldes cumulés complets (OD : Classes 1 à 7)</option>
+                  <option value="mouvements">Mouvements de la période (OD : Débit &amp; Crédit)</option>
+                </select>
+              </label>
+
+              <label style="margin: 0;">
+                <span style="font-size: 11.5px;">Code Journal Sage</span>
+                <input
+                  [value]="balanceSageOpts.journal"
+                  (input)="balanceSageOpts.journal = $any($event.target).value.toUpperCase()"
+                  placeholder="AN ou OD"
+                />
+              </label>
+
+              <label style="margin: 0;">
+                <span style="font-size: 11.5px;">Date d’écriture</span>
+                <input
+                  type="date"
+                  [value]="balanceSageOpts.entryDate"
+                  (input)="balanceSageOpts.entryDate = $any($event.target).value"
+                />
+              </label>
+
+              <label style="margin: 0;">
+                <span style="font-size: 11.5px;">Longueur comptes</span>
+                <select
+                  [value]="balanceSageOpts.accountLength"
+                  (change)="balanceSageOpts.accountLength = +$any($event.target).value"
+                >
+                  <option [value]="0">Conserver d’origine</option>
+                  <option [value]="6">6 chiffres</option>
+                  <option [value]="7">7 chiffres</option>
+                  <option [value]="8">8 chiffres</option>
+                </select>
+              </label>
+
+              @if (balanceSageOpts.mode === 'an') {
+                <label style="margin: 0;">
+                  <span style="font-size: 11.5px;">Compte Bénéfice / Perte</span>
+                  <div style="display: flex; gap: 4px;">
+                    <input
+                      [value]="balanceSageOpts.resultProfitAccount"
+                      (input)="balanceSageOpts.resultProfitAccount = $any($event.target).value"
+                      placeholder="131000"
+                      title="Compte résultat bénéficiaire"
+                    />
+                    <input
+                      [value]="balanceSageOpts.resultLossAccount"
+                      (input)="balanceSageOpts.resultLossAccount = $any($event.target).value"
+                      placeholder="139000"
+                      title="Compte résultat déficitaire"
+                    />
+                  </div>
+                </label>
+              }
+            </div>
+          </div>
+
+          <!-- FILTRES DU TABLEAU -->
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px;">
+            <input
+              type="text"
+              style="min-width: 220px; flex: 1; padding: 6px 10px; font-size: 12.5px;"
+              [value]="balanceSearch"
+              (input)="balanceSearch = $any($event.target).value"
+              placeholder="Rechercher un compte ou intitulé (ex: 411, BNI, SCOLARITE)…"
+            />
+            <select
+              style="padding: 6px 10px; font-size: 12.5px;"
+              [value]="balanceClassFilter"
+              (change)="balanceClassFilter = $any($event.target).value"
+            >
+              <option value="all">Toutes les classes (1 à 8)</option>
+              <option value="1">Classe 1 — Capitaux &amp; Provisions</option>
+              <option value="2">Classe 2 — Immobilisations</option>
+              <option value="3">Classe 3 — Stocks</option>
+              <option value="4">Classe 4 — Tiers</option>
+              <option value="5">Classe 5 — Trésorerie</option>
+              <option value="6">Classe 6 — Charges</option>
+              <option value="7">Classe 7 — Produits</option>
+              <option value="8">Classe 8 — HAO</option>
+            </select>
+            <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; margin: 0; cursor: pointer;">
+              <input
+                type="checkbox"
+                [checked]="balanceHideZero"
+                (change)="balanceHideZero = $any($event.target).checked"
+              />
+              Masquer les comptes soldés (0)
+            </label>
+            <span class="muted" style="font-size: 12px;">
+              {{ filteredBalanceAccounts.length }} / {{ balanceAccounts.length }} compte(s)
+            </span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Compte</th>
+                  <th>Intitulé</th>
+                  @if (selectedBalance.columns_mode === 6) {
+                    <th style="text-align: right;">Ancien Débit</th>
+                    <th style="text-align: right;">Ancien Crédit</th>
+                  }
+                  @if (selectedBalance.columns_mode >= 4) {
+                    <th style="text-align: right;">Mvt Débit</th>
+                    <th style="text-align: right;">Mvt Crédit</th>
+                  }
+                  <th style="text-align: right;">Solde Débit</th>
+                  <th style="text-align: right;">Solde Crédit</th>
+                  <th style="text-align: right; width: 72px;">Éditer</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of filteredBalanceAccounts; track item.index) {
+                  @if (editingBalanceIdx === item.index) {
+                    <tr style="background: #fffbeb;">
+                      <td>
+                        <input class="admin-table-input" style="width: 82px;" [value]="draftBalanceRow.account" (input)="draftBalanceRow.account = $any($event.target).value" />
+                      </td>
+                      <td>
+                        <input class="admin-table-input" style="width: 170px;" [value]="draftBalanceRow.label" (input)="draftBalanceRow.label = $any($event.target).value" />
+                      </td>
+                      @if (selectedBalance.columns_mode === 6) {
+                        <td><input type="number" class="admin-table-input" style="width: 96px; text-align: right;" [value]="draftBalanceRow.open_debit" (input)="draftBalanceRow.open_debit = +$any($event.target).value" /></td>
+                        <td><input type="number" class="admin-table-input" style="width: 96px; text-align: right;" [value]="draftBalanceRow.open_credit" (input)="draftBalanceRow.open_credit = +$any($event.target).value" /></td>
+                      }
+                      @if (selectedBalance.columns_mode >= 4) {
+                        <td><input type="number" class="admin-table-input" style="width: 96px; text-align: right;" [value]="draftBalanceRow.mov_debit" (input)="draftBalanceRow.mov_debit = +$any($event.target).value" /></td>
+                        <td><input type="number" class="admin-table-input" style="width: 96px; text-align: right;" [value]="draftBalanceRow.mov_credit" (input)="draftBalanceRow.mov_credit = +$any($event.target).value" /></td>
+                      }
+                      <td><input type="number" class="admin-table-input" style="width: 96px; text-align: right;" [value]="draftBalanceRow.close_debit" (input)="draftBalanceRow.close_debit = +$any($event.target).value" /></td>
+                      <td><input type="number" class="admin-table-input" style="width: 96px; text-align: right;" [value]="draftBalanceRow.close_credit" (input)="draftBalanceRow.close_credit = +$any($event.target).value" /></td>
+                      <td style="text-align: right; white-space: nowrap;">
+                        <button type="button" class="admin-btn-action" [disabled]="savingBalanceRow" (click)="saveBalanceRow(item.index)">💾</button>
+                        <button type="button" class="admin-btn-action" (click)="cancelEditBalanceRow()">✕</button>
+                      </td>
+                    </tr>
+                  } @else {
+                    <tr [style.background]="!item.row.arithmetic_ok ? '#fef2f2' : ''">
+                      <td>
+                        <code>{{ item.row.account }}</code>
+                        @if (!item.row.arithmetic_ok) {
+                          <span title="Écart arithmétique sur cette ligne">⚠️</span>
+                        }
+                      </td>
+                      <td style="font-size: 12.5px;">{{ item.row.label }}</td>
+                      @if (selectedBalance.columns_mode === 6) {
+                        <td style="text-align: right; white-space: nowrap;">{{ item.row.open_debit ? formatFcfa(item.row.open_debit) : '—' }}</td>
+                        <td style="text-align: right; white-space: nowrap;">{{ item.row.open_credit ? formatFcfa(item.row.open_credit) : '—' }}</td>
+                      }
+                      @if (selectedBalance.columns_mode >= 4) {
+                        <td style="text-align: right; white-space: nowrap;">{{ item.row.mov_debit ? formatFcfa(item.row.mov_debit) : '—' }}</td>
+                        <td style="text-align: right; white-space: nowrap;">{{ item.row.mov_credit ? formatFcfa(item.row.mov_credit) : '—' }}</td>
+                      }
+                      <td style="text-align: right; white-space: nowrap; font-weight: 600;">{{ item.row.close_debit ? formatFcfa(item.row.close_debit) : '—' }}</td>
+                      <td style="text-align: right; white-space: nowrap; font-weight: 600;">{{ item.row.close_credit ? formatFcfa(item.row.close_credit) : '—' }}</td>
+                      <td style="text-align: right;">
+                        <button type="button" class="admin-btn-action" title="Modifier cette ligne" (click)="startEditBalanceRow(item.index, item.row)">✏️</button>
+                      </td>
+                    </tr>
+                  }
+                }
+                <tr style="background: #f0f9ff; font-weight: 700;">
+                  <td colspan="2">
+                    TOTAUX DE LA BALANCE ({{ selectedBalance.is_balanced ? '✓ Équilibrée 0 FCFA' : '⚠️ Écart détecté' }})
+                  </td>
+                  @if (selectedBalance.columns_mode === 6) {
+                    <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(selectedBalance.total_open_debit) }}</td>
+                    <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(selectedBalance.total_open_credit) }}</td>
+                  }
+                  @if (selectedBalance.columns_mode >= 4) {
+                    <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(selectedBalance.total_mov_debit) }}</td>
+                    <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(selectedBalance.total_mov_credit) }}</td>
+                  }
+                  <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(selectedBalance.total_close_debit) }}</td>
+                  <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(selectedBalance.total_close_credit) }}</td>
+                  <td></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        }
+
+        <!-- VUE 2 : ANALYSES SYSCOHADA & RÉVISION AUTOMATIQUE -->
+        @if (balanceView === 'analysis' && balanceAnalysis) {
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px;">
+            <div>
+              @if (balanceAnalysis.stated_verification?.has_stated) {
+                @if (balanceAnalysis.stated_verification.mov_matches && balanceAnalysis.stated_verification.open_matches) {
+                  <span class="status-badge green">✓ Contrôle PDF 100 % conforme aux totaux déclarés ({{ formatFcfa(balanceAnalysis.totals.mov_debit) }})</span>
+                } @else {
+                  <span class="tag urgent">⚠️ Écart entre lignes extraites et totaux déclarés du PDF</span>
+                }
+              }
+            </div>
+            <button
+              type="button"
+              class="btn small dark"
+              [disabled]="busy"
+              (click)="downloadBalanceAnalysisPdf(selectedBalance)"
+            >
+              📑 Télécharger Rapport Révision PDF
+            </button>
+          </div>
+
+          <div class="fne-kpi-grid" style="margin-bottom: 14px;">
+            <div class="fne-kpi-card">
+              <small class="muted">Chiffre d’Affaires (Cl.70)</small>
+              <strong class="fne-kpi-val">{{ formatFcfa(balanceAnalysis.sig.chiffre_affaires) }}</strong>
+              <small class="muted">Total produits : {{ formatFcfa(balanceAnalysis.sig.total_produits) }}</small>
+            </div>
+            <div class="fne-kpi-card">
+              <small class="muted">Résultat Net de l’Exercice</small>
+              <strong class="fne-kpi-val" [style.color]="balanceAnalysis.sig.resultat_net >= 0 ? '#15803d' : '#b91c1c'">
+                {{ balanceAnalysis.sig.resultat_net >= 0 ? '+ ' : '' }}{{ formatFcfa(balanceAnalysis.sig.resultat_net) }}
+              </strong>
+              <small class="muted">Marge nette : {{ balanceAnalysis.sig.marge_nette_pct }} % · EBE : {{ formatFcfa(balanceAnalysis.sig.ebe) }}</small>
+            </div>
+            <div class="fne-kpi-card">
+              <small class="muted">Total Bilan (Actif = Passif)</small>
+              <strong class="fne-kpi-val">{{ formatFcfa(balanceAnalysis.bilan.total_actif) }}</strong>
+              <small class="muted">Capitaux propres : {{ formatFcfa(balanceAnalysis.bilan.capitaux_propres_total) }}</small>
+            </div>
+            <div class="fne-kpi-card">
+              <small class="muted">Trésorerie Nette (FR − BFR)</small>
+              <strong class="fne-kpi-val" [style.color]="balanceAnalysis.bilan.tresorerie_nette >= 0 ? '#0369a1' : '#b91c1c'">
+                {{ formatFcfa(balanceAnalysis.bilan.tresorerie_nette) }}
+              </strong>
+              <small class="muted">FR {{ formatFcfa(balanceAnalysis.bilan.fonds_roulement) }} · BFR {{ formatFcfa(balanceAnalysis.bilan.bfr) }}</small>
+            </div>
+          </div>
+
+          <!-- POINTS DE RÉVISION & ANOMALIES -->
+          @if (balanceAnalysis.alerts?.length) {
+            <div class="fne-analysis-block" style="margin-bottom: 14px;">
+              <h5>⚠️ Points de Révision &amp; Comptes à Justifier ({{ balanceAnalysis.alerts.length }})</h5>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Compte</th>
+                      <th>Intitulé</th>
+                      <th style="text-align: right;">Montant</th>
+                      <th>Observation de révision</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (al of balanceAnalysis.alerts; track al.account + al.code) {
+                      <tr>
+                        <td><code>{{ al.account }}</code></td>
+                        <td><strong>{{ al.label }}</strong></td>
+                        <td style="text-align: right; white-space: nowrap; font-weight: 700;">{{ formatFcfa(al.amount) }}</td>
+                        <td style="font-size: 12.5px;">
+                          <span class="tag" [class.urgent]="al.severity === 'high'" style="margin-right: 6px;">
+                            {{ al.severity === 'high' ? 'Prioritaire' : 'À vérifier' }}
+                          </span>
+                          {{ al.message }}
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          }
+
+          <!-- SYNTHÈSE PAR CLASSE SYSCOHADA -->
+          <div class="fne-analysis-block" style="margin-bottom: 14px;">
+            <h5>⚖️ Synthèse par Classe SYSCOHADA</h5>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Classe</th>
+                    <th style="text-align: right;">Comptes</th>
+                    <th style="text-align: right;">Mvt Débit</th>
+                    <th style="text-align: right;">Mvt Crédit</th>
+                    <th style="text-align: right;">Solde Débit</th>
+                    <th style="text-align: right;">Solde Crédit</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (c of balanceAnalysis.by_class; track c.class_num) {
+                    <tr>
+                      <td><strong>Classe {{ c.class_num }}</strong> — {{ c.title }}</td>
+                      <td style="text-align: right;">{{ c.accounts_count }}</td>
+                      <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(c.mov_debit) }}</td>
+                      <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(c.mov_credit) }}</td>
+                      <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(c.close_debit) }}</td>
+                      <td style="text-align: right; white-space: nowrap;">{{ formatFcfa(c.close_credit) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- SIG + BILAN SYNTHÉTIQUE (2 COLONNES) -->
+          <div class="fne-two-col">
+            <div class="fne-analysis-block">
+              <h5>📈 Soldes Intermédiaires de Gestion (SIG)</h5>
+              <div class="table-wrap">
+                <table>
+                  <tbody>
+                    <tr><td>Chiffre d’affaires (Cl.70)</td><td style="text-align: right; font-weight: 600;">{{ formatFcfa(balanceAnalysis.sig.chiffre_affaires) }}</td></tr>
+                    <tr><td>Achats &amp; Services extérieurs (Cl.60–63)</td><td style="text-align: right; color: #b91c1c;">− {{ formatFcfa(balanceAnalysis.sig.achats_services) }}</td></tr>
+                    <tr style="background: #f0f9ff;"><td><strong>Valeur Ajoutée (VA)</strong></td><td style="text-align: right;"><strong>{{ formatFcfa(balanceAnalysis.sig.valeur_ajoutee) }}</strong></td></tr>
+                    <tr><td>Impôts &amp; Taxes (Cl.64)</td><td style="text-align: right;">− {{ formatFcfa(balanceAnalysis.sig.impots_taxes) }}</td></tr>
+                    <tr><td>Charges de personnel (Cl.66 · {{ balanceAnalysis.sig.ratio_personnel_ca_pct }} % CA)</td><td style="text-align: right;">− {{ formatFcfa(balanceAnalysis.sig.charges_personnel) }}</td></tr>
+                    <tr style="background: #f0f9ff;"><td><strong>Excédent Brut d’Exploitation (EBE)</strong></td><td style="text-align: right;"><strong>{{ formatFcfa(balanceAnalysis.sig.ebe) }}</strong></td></tr>
+                    <tr><td>Reprises / Dotations nettes</td><td style="text-align: right;">{{ formatFcfa(balanceAnalysis.sig.reprises_provisions - balanceAnalysis.sig.dotations_provisions) }}</td></tr>
+                    <tr><td>Résultat d’Exploitation</td><td style="text-align: right; font-weight: 600;">{{ formatFcfa(balanceAnalysis.sig.resultat_exploitation) }}</td></tr>
+                    <tr style="background: #ecfdf5;"><td><strong>Résultat Net ({{ balanceAnalysis.sig.marge_nette_pct }} %)</strong></td><td style="text-align: right; font-weight: 700; color: #15803d;">{{ formatFcfa(balanceAnalysis.sig.resultat_net) }}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="fne-analysis-block">
+              <h5>🏛️ Bilan Synthétique &amp; Équilibre Financier</h5>
+              <div class="table-wrap">
+                <table>
+                  <tbody>
+                    <tr><td>Actif Immobilisé Net (Brut − Amort.)</td><td style="text-align: right; font-weight: 600;">{{ formatFcfa(balanceAnalysis.bilan.actif_immobilise_net) }}</td></tr>
+                    <tr><td>Stocks &amp; Créances Clients / Tiers</td><td style="text-align: right;">{{ formatFcfa(balanceAnalysis.bilan.stocks + balanceAnalysis.bilan.creances_tiers) }}</td></tr>
+                    <tr><td>Trésorerie Actif (Banques &amp; Caisses D)</td><td style="text-align: right; color: #15803d;">{{ formatFcfa(balanceAnalysis.bilan.tresorerie_actif) }}</td></tr>
+                    <tr style="background: #f8fafc;"><td><strong>Total Actif (= Total Passif)</strong></td><td style="text-align: right;"><strong>{{ formatFcfa(balanceAnalysis.bilan.total_actif) }}</strong></td></tr>
+                    <tr><td>Capitaux Propres (dont Résultat)</td><td style="text-align: right;">{{ formatFcfa(balanceAnalysis.bilan.capitaux_propres_total) }}</td></tr>
+                    <tr><td>Dettes Tiers &amp; Provisions</td><td style="text-align: right;">{{ formatFcfa(balanceAnalysis.bilan.dettes_tiers + balanceAnalysis.bilan.provisions_dettes_lmt) }}</td></tr>
+                    <tr style="background: #f0f9ff;"><td><strong>Fonds de Roulement (FR)</strong></td><td style="text-align: right;"><strong>{{ formatFcfa(balanceAnalysis.bilan.fonds_roulement) }}</strong></td></tr>
+                    <tr><td>Besoin en Fonds de Roulement (BFR)</td><td style="text-align: right;">{{ formatFcfa(balanceAnalysis.bilan.bfr) }}</td></tr>
+                    <tr style="background: #ecfdf5;"><td><strong>Trésorerie Nette (FR − BFR)</strong></td><td style="text-align: right; font-weight: 700; color: #0369a1;">{{ formatFcfa(balanceAnalysis.bilan.tresorerie_nette) }}</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        }
+      </div>
+    }
+  }
+
+  <!-- =====================================================================
        MODALE : ENREGISTRER EXPORT FNE / BANQUE DANS UN DOSSIER
        ===================================================================== -->
   @if (saveFolderModal) {
@@ -2932,7 +3933,9 @@
               ? 'Lot FNE'
               : saveFolderModal.kind === 'bank'
                 ? 'Relevé Bancaire'
-                : 'Lettre de mission'
+                : saveFolderModal.kind === 'balance'
+                  ? 'Balance des Comptes'
+                  : 'Lettre de mission'
           }} :
           <strong>{{ saveFolderModal.label }}</strong>
         </p>
@@ -2954,6 +3957,12 @@
               <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
               <option value="csv">📊 Excel / CSV uniquement (.csv)</option>
               <option value="report_pdf">📑 Rapport d’Analyse Comptable &amp; Fiscale uniquement (.pdf)</option>
+            } @else if (saveFolderModal.kind === 'balance') {
+              <option value="all">📦 Pack complet — Sage 100 (.txt) + Balance CSV + Rapport Révision (.pdf)</option>
+              <option value="sage_and_report">⚙️ Sage 100 (.txt) + Rapport Révision (.pdf)</option>
+              <option value="sage">⚙️ Format Sage 100 natif uniquement (.txt)</option>
+              <option value="csv">📊 Balance extraite CSV uniquement (.csv)</option>
+              <option value="report_pdf">📑 Rapport de Révision SYSCOHADA uniquement (.pdf)</option>
             } @else {
               <option value="all">📦 Pack complet — Sage 100 (.txt) + Excel (.csv) + Rapport Audit Bancaire (.pdf)</option>
               <option value="sage_and_report">⚙️ Sage 100 (.txt) + Rapport Audit Bancaire (.pdf)</option>
@@ -3013,6 +4022,291 @@
           >
             {{ savingToFolder ? 'Enregistrement…' : '💾 Enregistrer dans le dossier' }}
           </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- =====================================================================
+       MODALE : APERÇU FACTURE FNE & RELEVÉ BANCAIRE (PDF ORIGINAL + FICHE)
+       ===================================================================== -->
+  @if (previewModal) {
+    <div class="overlay" (click)="closePreviewModal()">
+      <div class="modal doc-preview-modal" (click)="$event.stopPropagation()">
+        <div class="panel-heading" style="margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+          <div style="min-width: 0; flex: 1;">
+            <h3 style="margin: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+              @if (previewModal.kind === 'fne') {
+                👁️ Facture FNE {{ previewModal.item.invoice_number || previewModal.item.filename }}
+              } @else if (previewModal.kind === 'balance') {
+                👁️ Balance des comptes — {{ previewModal.item.dossier_name }}
+              } @else {
+                👁️ Relevé bancaire — {{ previewModal.item.bank_name || previewModal.item.dossier_name }}
+              }
+            </h3>
+            <small class="muted">
+              @if (previewModal.kind === 'fne') {
+                {{ previewModal.item.filename || 'Facture normalisée DGI' }}
+                @if (previewModal.item.invoice_date) { · Date : {{ previewModal.item.invoice_date }} }
+                · TTC : <strong>{{ formatFcfa(previewModal.item.total_ttc) }}</strong>
+              } @else {
+                {{ previewModal.item.filename }}
+                @if (previewModal.item.period_label) { · {{ previewModal.item.period_label }} }
+                @if (previewModal.item.account_number) { · Cpt {{ previewModal.item.account_number }} }
+              }
+            </small>
+          </div>
+          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0;">
+            @if (previewModal.list && previewModal.list.length > 1 && previewModal.listIndex !== undefined) {
+              <div style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; background: #fffbeb; border: 1px solid #f59e0b; border-radius: 8px;">
+                <button
+                  type="button"
+                  class="admin-btn-action"
+                  style="padding: 3px 7px;"
+                  [disabled]="previewModal.listIndex <= 0"
+                  (click)="navigatePreviewList(-1)"
+                >
+                  ←
+                </button>
+                <span style="font-size: 12px; font-weight: 700; color: #92400e; padding: 0 4px;">
+                  {{ previewModal.listLabel || 'Facture' }} {{ previewModal.listIndex + 1 }} / {{ previewModal.list.length }}
+                </span>
+                <button
+                  type="button"
+                  class="admin-btn-action"
+                  style="padding: 3px 7px;"
+                  [disabled]="previewModal.listIndex >= previewModal.list.length - 1"
+                  (click)="navigatePreviewList(1)"
+                >
+                  →
+                </button>
+              </div>
+            }
+            @if (previewModal.item.has_source_file) {
+              <button
+                type="button"
+                class="letter-filter-pill"
+                [class.active]="previewModal.tab === 'document'"
+                (click)="switchPreviewTab('document')"
+              >
+                📄 Document original
+              </button>
+              <button
+                type="button"
+                class="letter-filter-pill"
+                [class.active]="previewModal.tab === 'sheet'"
+                (click)="switchPreviewTab('sheet')"
+              >
+                📋 Fiche détaillée
+              </button>
+              <button type="button" class="btn small dark" (click)="downloadPreviewSourceFile()">
+                📥 Télécharger
+              </button>
+            }
+            <button type="button" class="icon-button" title="Fermer (Échap)" (click)="closePreviewModal()">×</button>
+          </div>
+        </div>
+
+        <div class="doc-preview-body">
+          @if (previewModal.loading) {
+            <div style="text-align: center; padding: 60px 12px;">
+              <span class="kora-spinner"></span>
+              <p class="muted" style="margin-top: 10px;">Chargement de l’aperçu…</p>
+            </div>
+          } @else if (previewModal.tab === 'document' && previewModal.fileKind === 'pdf' && previewModal.safeUrl) {
+            <iframe [src]="previewModal.safeUrl" class="doc-preview-iframe" title="Aperçu PDF"></iframe>
+          } @else if (previewModal.tab === 'document' && previewModal.fileKind === 'text') {
+            <pre class="doc-preview-text">{{ previewModal.textContent }}</pre>
+          } @else if (previewModal.kind === 'fne') {
+            <!-- Fiche visuelle complète de la facture FNE -->
+            <div style="padding: 18px 20px; overflow-y: auto; max-height: 74vh; background: #fff;">
+              @if (!previewModal.item.has_source_file) {
+                <div style="padding: 8px 12px; margin-bottom: 14px; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; font-size: 12.5px; color: #0369a1;">
+                  ℹ️ Aperçu reconstitué à partir des données extraites. Les nouvelles factures PDF importées affichent directement le <strong>document PDF original</strong>.
+                </div>
+              }
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; border-bottom: 2px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 14px;">
+                <div>
+                  <span class="tag">{{ previewModal.item.direction === 'sale' ? 'Facture de Vente (VTE)' : 'Facture d’Achat (ACH)' }}</span>
+                  <h4 style="margin: 6px 0 2px; font-size: 17px;">N° {{ previewModal.item.invoice_number || '—' }}</h4>
+                  <div class="muted" style="font-size: 12.5px;">
+                    Date : <strong>{{ previewModal.item.invoice_date || '—' }}</strong>
+                    @if (previewModal.item.payment_mode) { · Paiement : <strong>{{ previewModal.item.payment_mode }}</strong> }
+                  </div>
+                </div>
+                <div style="text-align: right;">
+                  @if (previewModal.item.is_duplicate) {
+                    <span class="tag urgent">⚠️ Doublon FNE</span>
+                  } @else if (previewModal.item.is_asset_alert) {
+                    <span class="tag urgent">⚠️ Alerte Immobilisation</span>
+                  } @else if (!previewModal.item.arithmetic_ok) {
+                    <span class="tag urgent">⚠️ Écart de calcul</span>
+                  } @else {
+                    <span class="status-badge green">✓ Facture conforme</span>
+                  }
+                  <div style="margin-top: 6px; font-size: 12px; color: #475569;">
+                    Journal <code>{{ previewModal.item.journal_code }}</code> · Cpt <code>{{ previewModal.item.account_code }}</code> · Tiers <code>{{ previewModal.item.third_party_account }}</code>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px;">
+                <div style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                  <small class="muted" style="text-transform: uppercase; font-weight: 700; font-size: 10.5px;">Fournisseur / Émetteur</small>
+                  <div style="font-weight: 700; margin-top: 4px;">{{ previewModal.item.supplier_name || '—' }}</div>
+                  <div class="muted" style="font-size: 12px;">NCC : <code>{{ previewModal.item.supplier_ncc || '—' }}</code></div>
+                </div>
+                <div style="padding: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                  <small class="muted" style="text-transform: uppercase; font-weight: 700; font-size: 10.5px;">Client / Destinataire</small>
+                  <div style="font-weight: 700; margin-top: 4px;">{{ previewModal.item.client_name || '—' }}</div>
+                  <div class="muted" style="font-size: 12px;">NCC : <code>{{ previewModal.item.client_ncc || '—' }}</code></div>
+                </div>
+              </div>
+
+              @if (previewModal.item.items?.length) {
+                <h5 style="margin: 0 0 8px; font-size: 13px;">Lignes extraites ({{ previewModal.item.items.length }})</h5>
+                <div class="table-wrap" style="margin-bottom: 16px;">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Réf</th>
+                        <th>Désignation</th>
+                        <th style="text-align: right;">Montant HT</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (it of previewModal.item.items; track $index) {
+                        <tr>
+                          <td><code>{{ it.ref || '—' }}</code></td>
+                          <td style="font-size: 12.5px;">{{ it.designation }}</td>
+                          <td style="text-align: right; white-space: nowrap;">{{ it.amount_ht ? formatFcfa(it.amount_ht) : '—' }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
+
+              <div style="max-width: 440px; margin-left: auto; border: 1px solid #cbd5e1; border-radius: 10px; overflow: hidden; background: #fff;">
+                <div style="padding: 8px 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center;">
+                  <strong style="font-size: 12.5px;">✏️ Montants comptables (FCFA — modifiables)</strong>
+                  <small [style.color]="previewAmountsGap === 0 ? '#15803d' : '#b45309'" style="font-size: 11.5px; font-weight: 700;">
+                    {{ previewAmountsGap === 0 ? '✓ Équilibré (0 FCFA)' : '⚠️ Écart : ' + formatFcfa(previewAmountsGap) }}
+                  </small>
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">
+                  <span>Total HT (Net commercial)</span>
+                  <input
+                    type="number"
+                    class="admin-table-input"
+                    style="width: 150px; text-align: right; font-weight: 600;"
+                    [value]="previewDraftAmounts.total_ht"
+                    (input)="previewDraftAmounts.total_ht = +$any($event.target).value"
+                  />
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">
+                  <span>TVA ({{ previewModal.item.tva_rate }}% · {{ previewModal.item.tva_category || 'TVA' }})</span>
+                  <input
+                    type="number"
+                    class="admin-table-input"
+                    style="width: 150px; text-align: right; font-weight: 600;"
+                    [value]="previewDraftAmounts.total_tva"
+                    (input)="previewDraftAmounts.total_tva = +$any($event.target).value"
+                  />
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">
+                  <span>Autres taxes (Timbre, AIRSI…)</span>
+                  <input
+                    type="number"
+                    class="admin-table-input"
+                    style="width: 150px; text-align: right; font-weight: 600;"
+                    [value]="previewDraftAmounts.other_taxes"
+                    (input)="previewDraftAmounts.other_taxes = +$any($event.target).value"
+                  />
+                </div>
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; background: #0f172a; color: #fff; font-size: 14px; font-weight: 700;">
+                  <span>TOTAL TTC</span>
+                  <input
+                    type="number"
+                    class="admin-table-input"
+                    style="width: 150px; text-align: right; font-weight: 700; background: #1e293b; color: #fff; border-color: #475569;"
+                    [value]="previewDraftAmounts.total_ttc"
+                    (input)="previewDraftAmounts.total_ttc = +$any($event.target).value"
+                  />
+                </div>
+                <div style="padding: 8px 12px; background: #f8fafc; display: flex; justify-content: flex-end; gap: 8px;">
+                  <button
+                    type="button"
+                    class="btn small dark"
+                    [disabled]="savingPreviewAmounts"
+                    (click)="savePreviewFneAmounts()"
+                  >
+                    {{ savingPreviewAmounts ? 'Enregistrement…' : '💾 Enregistrer les montants' }}
+                  </button>
+                </div>
+              </div>
+
+              @if (previewModal.item.notes) {
+                <div style="margin-top: 14px; padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; font-size: 12.5px; color: #92400e;">
+                  <strong>Notes d’analyse :</strong> {{ previewModal.item.notes }}
+                </div>
+              }
+            </div>
+          } @else {
+            <!-- Fiche synthèse du relevé bancaire -->
+            <div style="padding: 18px 20px; overflow-y: auto; max-height: 74vh; background: #fff;">
+              @if (!previewModal.item.has_source_file) {
+                <div style="padding: 8px 12px; margin-bottom: 14px; background: #f0f9ff; border: 1px solid #bae6fd; border-radius: 8px; font-size: 12.5px; color: #0369a1;">
+                  ℹ️ Aperçu synthétique des opérations extraites. Les nouveaux relevés PDF/CSV importés affichent directement le <strong>document original</strong>.
+                </div>
+              }
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 16px;">
+                <div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                  <small class="muted">Banque / Compte</small>
+                  <div style="font-weight: 700; margin-top: 2px;">{{ previewModal.item.bank_name || '—' }}</div>
+                  <small class="muted">{{ previewModal.item.account_number || '—' }}</small>
+                </div>
+                <div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                  <small class="muted">Total Débits</small>
+                  <div style="font-weight: 700; margin-top: 2px; color: #b91c1c;">{{ formatFcfa(previewModal.item.total_debit) }}</div>
+                </div>
+                <div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                  <small class="muted">Total Crédits</small>
+                  <div style="font-weight: 700; margin-top: 2px; color: #15803d;">{{ formatFcfa(previewModal.item.total_credit) }}</div>
+                </div>
+                <div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px;">
+                  <small class="muted">Solde final</small>
+                  <div style="font-weight: 700; margin-top: 2px;">{{ previewModal.item.closing_balance !== null && previewModal.item.closing_balance !== undefined ? formatFcfa(previewModal.item.closing_balance) : '—' }}</div>
+                </div>
+              </div>
+
+              @if (previewModal.item.operations?.length) {
+                <h5 style="margin: 0 0 8px; font-size: 13px;">Premières opérations extraites</h5>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Libellé</th>
+                        <th style="text-align: right;">Débit</th>
+                        <th style="text-align: right;">Crédit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      @for (op of previewModal.item.operations.slice(0, 25); track $index) {
+                        <tr>
+                          <td style="white-space: nowrap;">{{ op.date || '—' }}</td>
+                          <td style="font-size: 12.5px;">{{ op.description }}</td>
+                          <td style="text-align: right; white-space: nowrap;">{{ op.debit ? formatFcfa(op.debit) : '—' }}</td>
+                          <td style="text-align: right; white-space: nowrap;">{{ op.credit ? formatFcfa(op.credit) : '—' }}</td>
+                        </tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              }
+            </div>
+          }
         </div>
       </div>
     </div>

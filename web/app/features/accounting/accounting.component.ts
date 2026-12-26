@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { WorkspaceState } from '../../workspace/workspace.state';
 import { BankChartsComponent } from './bank-charts.component';
 import { FneChartsComponent } from './fne-charts.component';
@@ -47,13 +48,45 @@ const SECTOR_PRESETS: Record<string, { specificities: string; controls: string }
   standalone: true,
   imports: [DatePipe, RichEditorComponent, FneChartsComponent, BankChartsComponent],
   templateUrl: './accounting.component.html',
-  host: { '(document:keydown.escape)': 'closeActionMenu()' },
+  host: { '(document:keydown.escape)': 'onEscapeKey()' },
 })
-export class AccountingComponent implements OnInit {
+export class AccountingComponent implements OnInit, OnDestroy {
   readonly vm = inject(WorkspaceState);
   private readonly cdr = inject(ChangeDetectorRef);
+  private readonly sanitizer = inject(DomSanitizer);
 
-  activeTab: 'letters' | 'fne' | 'bank' = 'letters';
+  previewModal: {
+    kind: 'fne' | 'bank' | 'balance';
+    item: any;
+    list?: any[];
+    listIndex?: number;
+    listLabel?: string;
+    tab: 'document' | 'sheet';
+    loading: boolean;
+    blobUrl: string;
+    safeUrl: SafeResourceUrl | null;
+    fileKind: 'pdf' | 'text' | 'none';
+    textContent: string;
+  } | null = null;
+
+  onEscapeKey() {
+    if (this.previewModal) this.closePreviewModal();
+    else if (this.openActionMenuKey) this.closeActionMenu();
+    else if (this.saveFolderModal) this.closeSaveToFolderModal();
+  }
+
+  ngOnDestroy() {
+    this.revokePreviewBlob();
+  }
+
+  private revokePreviewBlob() {
+    if (this.previewModal?.blobUrl) {
+      URL.revokeObjectURL(this.previewModal.blobUrl);
+      this.previewModal.blobUrl = '';
+    }
+  }
+
+  activeTab: 'letters' | 'fne' | 'bank' | 'balances' = 'letters';
   busy = false;
   error = '';
   notice = '';
@@ -114,6 +147,7 @@ export class AccountingComponent implements OnInit {
   selectedFneBatchIds = new Set<string>();
   selectedFneInvoiceIds = new Set<string>();
   selectedBankStatementIds = new Set<string>();
+  selectedBalanceIds = new Set<string>();
   bulkDeleting = false;
 
   toggleSelection(set: Set<string>, itemId: string, event?: Event) {
@@ -142,7 +176,7 @@ export class AccountingComponent implements OnInit {
   }
 
   async bulkDelete(
-    kind: 'clients' | 'letters' | 'fneBatches' | 'fneInvoices' | 'bankStatements',
+    kind: 'clients' | 'letters' | 'fneBatches' | 'fneInvoices' | 'bankStatements' | 'balances',
   ) {
     const config: Record<
       typeof kind,
@@ -172,6 +206,11 @@ export class AccountingComponent implements OnInit {
         set: this.selectedBankStatementIds,
         endpoint: 'accounting/bank/statements/bulk-delete',
         label: 'relevé(s) bancaire(s)',
+      },
+      balances: {
+        set: this.selectedBalanceIds,
+        endpoint: 'accounting/balances/bulk-delete',
+        label: 'balance(s)',
       },
     };
     const cfg = config[kind];
@@ -210,6 +249,13 @@ export class AccountingComponent implements OnInit {
           this.bankOps = [];
         }
         await this.loadBankStatements(this.bankPage);
+      } else if (kind === 'balances') {
+        if (this.selectedBalance && ids.includes(this.selectedBalance.id)) {
+          this.selectedBalance = null;
+          this.balanceAccounts = [];
+          this.balanceAnalysis = null;
+        }
+        await this.loadBalances(this.balancesPage);
       }
     } catch (e: any) {
       this.error = e?.message || `Suppression groupée impossible (${cfg.label}).`;
@@ -357,8 +403,178 @@ export class AccountingComponent implements OnInit {
   fneBatchesPage = 1;
   selectedFneBatch: any = null;
   fneInvoices: any[] = [];
+  fneAnomalies: any[] = [];
+  fneAnomaliesCounts = { total: 0, duplicates: 0, assets: 0, arithmetic: 0 };
+  fneAnomalyFilter: 'all' | 'duplicates' | 'assets' | 'arithmetic' = 'all';
   fneInvoicesTotal = 0;
   fneInvoicesPage = 1;
+  editingFneAmountsId: string | null = null;
+  savingFneAmountsId: string | null = null;
+  draftFneAmounts = { total_ht: 0, total_tva: 0, other_taxes: 0, total_ttc: 0 };
+  previewDraftAmounts = { total_ht: 0, total_tva: 0, other_taxes: 0, total_ttc: 0 };
+  savingPreviewAmounts = false;
+
+  get draftAmountsGap(): number {
+    return (
+      Math.round(Number(this.draftFneAmounts.total_ht) || 0) +
+      Math.round(Number(this.draftFneAmounts.total_tva) || 0) +
+      Math.round(Number(this.draftFneAmounts.other_taxes) || 0) -
+      Math.round(Number(this.draftFneAmounts.total_ttc) || 0)
+    );
+  }
+
+  get previewAmountsGap(): number {
+    return (
+      Math.round(Number(this.previewDraftAmounts.total_ht) || 0) +
+      Math.round(Number(this.previewDraftAmounts.total_tva) || 0) +
+      Math.round(Number(this.previewDraftAmounts.other_taxes) || 0) -
+      Math.round(Number(this.previewDraftAmounts.total_ttc) || 0)
+    );
+  }
+
+  startEditFneAmounts(inv: any) {
+    this.editingFneAmountsId = inv.id;
+    this.draftFneAmounts = {
+      total_ht: Math.round(Number(inv.total_ht) || 0),
+      total_tva: Math.round(Number(inv.total_tva) || 0),
+      other_taxes: Math.round(Number(inv.other_taxes) || 0),
+      total_ttc: Math.round(Number(inv.total_ttc) || 0),
+    };
+    this.sync();
+  }
+
+  cancelEditFneAmounts() {
+    this.editingFneAmountsId = null;
+    this.sync();
+  }
+
+  private applyUpdatedFneInvoice(updated: any) {
+    const cleanInv = { ...updated };
+    delete cleanInv.batch;
+    this.fneInvoices = this.fneInvoices.map((x) => (x.id === cleanInv.id ? { ...x, ...cleanInv } : x));
+    const stillAnomaly = Boolean(cleanInv.is_duplicate || cleanInv.is_asset_alert || !cleanInv.arithmetic_ok);
+    const existsInAnomalies = this.fneAnomalies.some((x) => x.id === cleanInv.id);
+    if (stillAnomaly) {
+      this.fneAnomalies = existsInAnomalies
+        ? this.fneAnomalies.map((x) => (x.id === cleanInv.id ? { ...x, ...cleanInv } : x))
+        : [cleanInv, ...this.fneAnomalies];
+    } else if (existsInAnomalies) {
+      this.fneAnomalies = this.fneAnomalies.filter((x) => x.id !== cleanInv.id);
+    }
+    this.fneAnomaliesCounts = {
+      total: this.fneAnomalies.length,
+      duplicates: this.fneAnomalies.filter((a: any) => a.is_duplicate).length,
+      assets: this.fneAnomalies.filter((a: any) => a.is_asset_alert && !a.is_duplicate).length,
+      arithmetic: this.fneAnomalies.filter((a: any) => !a.arithmetic_ok && !a.is_duplicate).length,
+    };
+    if (this.previewModal?.kind === 'fne' && this.previewModal.item?.id === cleanInv.id) {
+      this.previewModal.item = { ...this.previewModal.item, ...cleanInv };
+      if (this.previewModal.list) {
+        this.previewModal.list = this.previewModal.list.map((x) =>
+          x.id === cleanInv.id ? { ...x, ...cleanInv } : x,
+        );
+      }
+      this.previewDraftAmounts = {
+        total_ht: Math.round(Number(cleanInv.total_ht) || 0),
+        total_tva: Math.round(Number(cleanInv.total_tva) || 0),
+        other_taxes: Math.round(Number(cleanInv.other_taxes) || 0),
+        total_ttc: Math.round(Number(cleanInv.total_ttc) || 0),
+      };
+    }
+    if (updated.batch) {
+      this.selectedFneBatch = updated.batch;
+      this.fneBatches = this.fneBatches.map((b) => (b.id === updated.batch.id ? updated.batch : b));
+    }
+    if (this.selectedFneBatch?.id) {
+      void this.loadFneAnalysis(this.selectedFneBatch.id);
+    }
+  }
+
+  async saveFneAmounts(inv: any) {
+    this.savingFneAmountsId = inv.id;
+    this.error = '';
+    this.sync();
+    try {
+      const updated = await this.vm.api(`accounting/fne/invoices/${inv.id}`, 'PATCH', {
+        total_ht: Math.round(Number(this.draftFneAmounts.total_ht) || 0),
+        total_tva: Math.round(Number(this.draftFneAmounts.total_tva) || 0),
+        other_taxes: Math.round(Number(this.draftFneAmounts.other_taxes) || 0),
+        total_ttc: Math.round(Number(this.draftFneAmounts.total_ttc) || 0),
+      });
+      this.applyUpdatedFneInvoice(updated);
+      this.editingFneAmountsId = null;
+      this.notice = updated.arithmetic_ok
+        ? 'Montants mis à jour — facture équilibrée ✓'
+        : 'Montants mis à jour (un écart subsiste, mais l’export Sage reste équilibré automatiquement).';
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de mettre à jour les montants.';
+    } finally {
+      this.savingFneAmountsId = null;
+      this.sync();
+    }
+  }
+
+  async savePreviewFneAmounts() {
+    if (this.previewModal?.kind !== 'fne' || !this.previewModal.item?.id) return;
+    this.savingPreviewAmounts = true;
+    this.error = '';
+    this.sync();
+    try {
+      const updated = await this.vm.api(
+        `accounting/fne/invoices/${this.previewModal.item.id}`,
+        'PATCH',
+        {
+          total_ht: Math.round(Number(this.previewDraftAmounts.total_ht) || 0),
+          total_tva: Math.round(Number(this.previewDraftAmounts.total_tva) || 0),
+          other_taxes: Math.round(Number(this.previewDraftAmounts.other_taxes) || 0),
+          total_ttc: Math.round(Number(this.previewDraftAmounts.total_ttc) || 0),
+        },
+      );
+      this.applyUpdatedFneInvoice(updated);
+      this.notice = updated.arithmetic_ok
+        ? 'Montants enregistrés — facture équilibrée ✓'
+        : 'Montants enregistrés.';
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de mettre à jour les montants.';
+    } finally {
+      this.savingPreviewAmounts = false;
+      this.sync();
+    }
+  }
+
+  get filteredFneAnomalies(): any[] {
+    if (this.fneAnomalyFilter === 'duplicates') {
+      return this.fneAnomalies.filter((a) => a.is_duplicate);
+    }
+    if (this.fneAnomalyFilter === 'assets') {
+      return this.fneAnomalies.filter((a) => a.is_asset_alert && !a.is_duplicate);
+    }
+    if (this.fneAnomalyFilter === 'arithmetic') {
+      return this.fneAnomalies.filter((a) => !a.arithmetic_ok && !a.is_duplicate);
+    }
+    return this.fneAnomalies;
+  }
+
+  setFneAnomalyFilter(filter: 'all' | 'duplicates' | 'assets' | 'arithmetic') {
+    this.fneAnomalyFilter = filter;
+    this.sync();
+  }
+
+  fneArithmeticGap(inv: any): number {
+    const ht = Math.round(Number(inv?.total_ht) || 0);
+    const tva = Math.round(Number(inv?.total_tva) || 0);
+    const other = Math.round(Number(inv?.other_taxes) || 0);
+    const ttc = Math.round(Number(inv?.total_ttc) || 0);
+    return ht + tva + other - ttc;
+  }
+
+  scrollToAnomaliesSection() {
+    this.sync();
+    setTimeout(() => {
+      const el = document.getElementById('fne-anomalies-panel');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  }
   fneDossierName = 'DISMA-CI';
   fneDossierNcc = '0601425B';
   selectedFneFiles: File[] = [];
@@ -382,6 +598,51 @@ export class AccountingComponent implements OnInit {
   bankImporting = false;
   reconcileDragOver = false;
   reconciling = false;
+
+  /* --- 4. Balances des comptes → Sage 100 i7 & Révision --- */
+  balances: any[] = [];
+  balancesTotal = 0;
+  balancesPage = 1;
+  balancesLoaded = false;
+  balancesLoading = false;
+  selectedBalance: any = null;
+  balanceAccounts: any[] = [];
+  balanceAnalysis: any = null;
+  balanceView: 'accounts' | 'analysis' = 'accounts';
+  balanceDossierName = '';
+  selectedBalanceFile: File | null = null;
+  balanceDragOver = false;
+  balanceImporting = false;
+  balanceClassFilter = 'all';
+  balanceSearch = '';
+  balanceHideZero = false;
+  editingBalanceIdx: number | null = null;
+  savingBalanceRow = false;
+  draftBalanceRow = {
+    account: '',
+    label: '',
+    open_debit: 0,
+    open_credit: 0,
+    mov_debit: 0,
+    mov_credit: 0,
+    close_debit: 0,
+    close_credit: 0,
+  };
+  balanceSageOpts: {
+    mode: 'an' | 'soldes' | 'mouvements';
+    journal: string;
+    entryDate: string;
+    accountLength: number;
+    resultProfitAccount: string;
+    resultLossAccount: string;
+  } = {
+    mode: 'an',
+    journal: 'AN',
+    entryDate: '',
+    accountLength: 0,
+    resultProfitAccount: '131000',
+    resultLossAccount: '139000',
+  };
 
   ngOnInit() {
     this.loadSageExportOpts();
@@ -711,13 +972,14 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  selectSubTab(tab: 'letters' | 'fne' | 'bank') {
+  selectSubTab(tab: 'letters' | 'fne' | 'bank' | 'balances') {
     this.activeTab = tab;
     this.error = '';
     this.notice = '';
     if (tab === 'letters' && !this.lettersLoaded) void this.loadLetters(this.lettersPage);
     else if (tab === 'fne' && !this.fneLoaded) void this.loadFneBatches(this.fneBatchesPage);
     else if (tab === 'bank' && !this.bankLoaded) void this.loadBankStatements(this.bankPage);
+    else if (tab === 'balances' && !this.balancesLoaded) void this.loadBalances(this.balancesPage);
     this.sync();
   }
 
@@ -735,6 +997,7 @@ export class AccountingComponent implements OnInit {
       this.showLetterForm = false;
       this.editingLetterId = null;
       this.editingLetterRef = '';
+      this.sync();
       return;
     }
     this.editingLetterId = null;
@@ -752,6 +1015,27 @@ export class AccountingComponent implements OnInit {
       this.draftGeneralConditions = plainParagraphsToRichHtml(this.defaultGeneralConditions);
     }
     this.showLetterForm = true;
+    this.sync();
+  }
+
+  toggleGeneralConditions() {
+    this.showGeneralConditions = !this.showGeneralConditions;
+    this.sync();
+  }
+
+  toggleCabinetSettings() {
+    this.showCabinetSettings = !this.showCabinetSettings;
+    this.sync();
+  }
+
+  toggleClientProfiles() {
+    this.showClientProfiles = !this.showClientProfiles;
+    this.sync();
+  }
+
+  toggleSageConfig() {
+    this.showSageConfig = !this.showSageConfig;
+    this.sync();
   }
 
   async startEditLetter(letter: any) {
@@ -857,6 +1141,7 @@ export class AccountingComponent implements OnInit {
 
   resetGeneralConditions() {
     this.draftGeneralConditions = plainParagraphsToRichHtml(this.defaultGeneralConditions);
+    this.sync();
   }
 
   onLogoFileSelected(event: Event) {
@@ -1038,24 +1323,29 @@ export class AccountingComponent implements OnInit {
       this.draftSpecificitiesHtml = plainBulletsToRichHtml(preset.specificities);
       this.draftControlsHtml = plainBulletsToRichHtml(preset.controls);
     }
+    this.sync();
   }
 
   updateMissionMonthly(m: MissionRow, val: string) {
     const num = Math.max(0, parseInt(val, 10) || 0);
     m.monthly = num;
     if (num > 0) m.annual = num * 12;
+    this.sync();
   }
 
   updateMissionAnnual(m: MissionRow, val: string) {
     m.annual = Math.max(0, parseInt(val, 10) || 0);
+    this.sync();
   }
 
   addMissionRow() {
     this.draftMissions = [...this.draftMissions, { label: '', monthly: 0, annual: 0 }];
+    this.sync();
   }
 
   removeMissionRow(idx: number) {
     this.draftMissions = this.draftMissions.filter((_, i) => i !== idx);
+    this.sync();
   }
 
   /* --- API : Lettres de mission --- */
@@ -1443,7 +1733,7 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  fneBatchView: 'invoices' | 'analysis' = 'invoices';
+  fneBatchView: 'invoices' | 'anomalies' | 'analysis' = 'invoices';
   fneAnalysis: any = null;
   fneAnalysisLoading = false;
   fneBatchLoading = false;
@@ -1530,7 +1820,7 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  switchFneBatchView(tab: 'invoices' | 'analysis') {
+  switchFneBatchView(tab: 'invoices' | 'anomalies' | 'analysis') {
     this.fneBatchView = tab;
     if (
       tab === 'analysis' &&
@@ -1564,12 +1854,15 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  async openFneBatch(batchId: string, page = 1, tab: 'invoices' | 'analysis' = 'invoices') {
+  async openFneBatch(batchId: string, page = 1, tab: 'invoices' | 'anomalies' | 'analysis' = 'invoices') {
     const switchingBatch = this.selectedFneBatch?.id !== batchId;
     const summaryBatch = this.fneBatches.find((b) => b.id === batchId);
     if (switchingBatch && summaryBatch) {
       this.selectedFneBatch = summaryBatch;
       this.fneInvoices = [];
+      this.fneAnomalies = [];
+      this.fneAnomaliesCounts = { total: 0, duplicates: 0, assets: 0, arithmetic: 0 };
+      this.fneAnomalyFilter = 'all';
       this.fneAnalysis = null;
       this.analysisPeriod = 'all';
       this.analysisScope = 'batch';
@@ -1591,6 +1884,13 @@ export class AccountingComponent implements OnInit {
       ]);
       this.selectedFneBatch = data.batch;
       this.fneInvoices = data.invoices || [];
+      this.fneAnomalies = data.anomalies || [];
+      this.fneAnomaliesCounts = data.anomalies_counts || {
+        total: this.fneAnomalies.length,
+        duplicates: this.fneAnomalies.filter((a: any) => a.is_duplicate).length,
+        assets: this.fneAnomalies.filter((a: any) => a.is_asset_alert && !a.is_duplicate).length,
+        arithmetic: this.fneAnomalies.filter((a: any) => !a.arithmetic_ok && !a.is_duplicate).length,
+      };
       this.fneInvoicesTotal = data.total ?? this.fneInvoices.length;
       this.fneInvoicesPage = data.page ?? page;
       if (analysis) {
@@ -1637,12 +1937,38 @@ export class AccountingComponent implements OnInit {
     }
   }
 
+  fneDownloadingAnomaliesPdfId: string | null = null;
+  async downloadFneAnomaliesPdf(batch: any) {
+    if (!batch?.id) return;
+    this.fneDownloadingAnomaliesPdfId = batch.id;
+    this.error = '';
+    this.sync();
+    try {
+      const blob = await this.vm.api(`accounting/fne/batches/${batch.id}/anomalies/pdf`);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Rapport_Anomalies_FNE_${String(batch.dossier_name || 'dossier').replace(/[^a-zA-Z0-9_-]+/g, '_')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.notice = 'Rapport d’Anomalies FNE (PDF) téléchargé !';
+    } catch (e: any) {
+      this.error = e?.message || 'Téléchargement du rapport d’anomalies impossible.';
+    } finally {
+      this.fneDownloadingAnomaliesPdfId = null;
+      this.sync();
+    }
+  }
+
   async updateFneAccount(inv: any, field: 'account_code' | 'third_party_account', value: string) {
     try {
       const updated = await this.vm.api(`accounting/fne/invoices/${inv.id}`, 'PATCH', {
         [field]: value.trim(),
       });
-      this.fneInvoices = this.fneInvoices.map((x) => (x.id === updated.id ? updated : x));
+      this.fneInvoices = this.fneInvoices.map((x) => (x.id === updated.id ? { ...x, ...updated } : x));
+      this.fneAnomalies = this.fneAnomalies.map((x) => (x.id === updated.id ? { ...x, ...updated } : x));
       if (this.selectedFneBatch?.id) {
         void this.loadFneAnalysis(this.selectedFneBatch.id);
       }
@@ -1720,6 +2046,13 @@ export class AccountingComponent implements OnInit {
     try {
       const res = await this.vm.api(`accounting/fne/invoices/${inv.id}`, 'DELETE');
       this.fneInvoices = this.fneInvoices.filter((i) => i.id !== inv.id);
+      this.fneAnomalies = this.fneAnomalies.filter((i) => i.id !== inv.id);
+      this.fneAnomaliesCounts = {
+        total: this.fneAnomalies.length,
+        duplicates: this.fneAnomalies.filter((a: any) => a.is_duplicate).length,
+        assets: this.fneAnomalies.filter((a: any) => a.is_asset_alert && !a.is_duplicate).length,
+        arithmetic: this.fneAnomalies.filter((a: any) => !a.arithmetic_ok && !a.is_duplicate).length,
+      };
       this.fneInvoicesTotal = Math.max(0, this.fneInvoicesTotal - 1);
       if (res?.batch) {
         this.selectedFneBatch = res.batch;
@@ -2142,8 +2475,8 @@ export class AccountingComponent implements OnInit {
     }
   }
 
-  /* --- 4. Enregistrer FNE / Relevé Bancaire / Lettre de mission dans un Dossier --- */
-  saveFolderModal: { kind: 'fne' | 'bank' | 'letter'; id: string; label: string; clientHint?: string } | null = null;
+  /* --- 4. Enregistrer FNE / Relevé Bancaire / Balance / Lettre de mission dans un Dossier --- */
+  saveFolderModal: { kind: 'fne' | 'bank' | 'letter' | 'balance'; id: string; label: string; clientHint?: string } | null = null;
   availableFolders: Array<{
     id: string;
     name: string;
@@ -2158,13 +2491,13 @@ export class AccountingComponent implements OnInit {
   quickNewFolderName = '';
   savingToFolder = false;
 
-  async openSaveToFolderModal(kind: 'fne' | 'bank' | 'letter', item: any) {
+  async openSaveToFolderModal(kind: 'fne' | 'bank' | 'letter' | 'balance', item: any) {
     this.error = '';
     this.notice = '';
     const label =
       kind === 'letter'
         ? `Lettre N° ${item.reference || ''} — ${item.client_name || ''}`.trim()
-        : item.dossier_name || (kind === 'fne' ? 'Lot FNE' : 'Relevé Bancaire');
+        : item.dossier_name || (kind === 'fne' ? 'Lot FNE' : kind === 'balance' ? 'Balance' : 'Relevé Bancaire');
     const clientHint = String(item.client_name || item.dossier_name || '').trim().toLowerCase();
     this.saveFolderModal = {
       kind,
@@ -2181,7 +2514,13 @@ export class AccountingComponent implements OnInit {
       this.availableFolders = res.items || [];
       if (this.availableFolders.length) {
         const expectedKind =
-          kind === 'fne' ? 'fne' : kind === 'bank' ? 'bank' : 'mission_letters';
+          kind === 'fne'
+            ? 'fne'
+            : kind === 'bank'
+              ? 'bank'
+              : kind === 'balance'
+                ? 'analyses'
+                : 'mission_letters';
         const exactMatch =
           (clientHint &&
             this.availableFolders.find(
@@ -2273,12 +2612,21 @@ export class AccountingComponent implements OnInit {
           ? `accounting/fne/batches/${this.saveFolderModal.id}/save-to-folder`
           : this.saveFolderModal.kind === 'bank'
             ? `accounting/bank/statements/${this.saveFolderModal.id}/save-to-folder`
-            : `accounting/mission-letters/${this.saveFolderModal.id}/save-to-folder`;
+            : this.saveFolderModal.kind === 'balance'
+              ? `accounting/balances/${this.saveFolderModal.id}/save-to-folder`
+              : `accounting/mission-letters/${this.saveFolderModal.id}/save-to-folder`;
       const payload: any = {
         folder_id: this.selectedTargetFolderId,
         format: this.selectedExportFormat,
       };
-      if (this.saveFolderModal.kind === 'fne' && this.selectedFneBatch?.id === this.saveFolderModal.id) {
+      if (this.saveFolderModal.kind === 'balance') {
+        payload.mode = this.balanceSageOpts.mode;
+        payload.journal = this.balanceSageOpts.journal;
+        payload.entryDate = this.balanceSageOpts.entryDate;
+        payload.accountLength = this.balanceSageOpts.accountLength;
+        payload.resultProfitAccount = this.balanceSageOpts.resultProfitAccount;
+        payload.resultLossAccount = this.balanceSageOpts.resultLossAccount;
+      } else if (this.saveFolderModal.kind === 'fne' && this.selectedFneBatch?.id === this.saveFolderModal.id) {
         payload.scope = this.analysisScope;
         payload.period = this.analysisPeriod;
         payload.year = this.analysisYear;
@@ -2307,6 +2655,545 @@ export class AccountingComponent implements OnInit {
     } finally {
       this.savingToFolder = false;
       this.sync();
+    }
+  }
+
+  /* =====================================================================
+   * APERÇU INTÉGRÉ : FACTURE FNE & RELEVÉ BANCAIRE (PDF ORIGINAL + FICHE)
+   * ===================================================================== */
+  async openFneInvoicePreview(inv: any, contextList?: any[], listLabel = 'Anomalie') {
+    this.revokePreviewBlob();
+    const hasFile = Boolean(inv?.has_source_file);
+    const list = Array.isArray(contextList) && contextList.length > 1 ? contextList : undefined;
+    const listIndex = list ? Math.max(0, list.findIndex((x) => x.id === inv.id)) : undefined;
+    this.previewDraftAmounts = {
+      total_ht: Math.round(Number(inv?.total_ht) || 0),
+      total_tva: Math.round(Number(inv?.total_tva) || 0),
+      other_taxes: Math.round(Number(inv?.other_taxes) || 0),
+      total_ttc: Math.round(Number(inv?.total_ttc) || 0),
+    };
+    this.previewModal = {
+      kind: 'fne',
+      item: inv,
+      list,
+      listIndex,
+      listLabel: list ? listLabel : undefined,
+      tab: hasFile ? 'document' : 'sheet',
+      loading: hasFile,
+      blobUrl: '',
+      safeUrl: null,
+      fileKind: hasFile ? 'pdf' : 'none',
+      textContent: '',
+    };
+    this.sync();
+    if (!hasFile) return;
+
+    try {
+      const blob = await this.vm.api(`accounting/fne/invoices/${inv.id}/file`);
+      if (!this.previewModal || this.previewModal.item?.id !== inv.id) return;
+      if (blob instanceof Blob && blob.size > 0) {
+        const mime = String(inv.source_mime_type || blob.type || '').toLowerCase();
+        if (mime.includes('text') || mime.includes('csv') || mime.includes('json') || mime.includes('xml')) {
+          this.previewModal.fileKind = 'text';
+          this.previewModal.textContent = (await blob.text()).slice(0, 60000);
+        } else {
+          const pdfBlob = blob.type ? blob : new Blob([blob], { type: 'application/pdf' });
+          const url = URL.createObjectURL(pdfBlob);
+          this.previewModal.blobUrl = url;
+          this.previewModal.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(url);
+          this.previewModal.fileKind = 'pdf';
+        }
+      } else {
+        this.previewModal.fileKind = 'none';
+        this.previewModal.tab = 'sheet';
+      }
+    } catch {
+      if (this.previewModal && this.previewModal.item?.id === inv.id) {
+        this.previewModal.fileKind = 'none';
+        this.previewModal.tab = 'sheet';
+      }
+    } finally {
+      if (this.previewModal && this.previewModal.item?.id === inv.id) {
+        this.previewModal.loading = false;
+        this.sync();
+      }
+    }
+  }
+
+  navigatePreviewList(delta: number) {
+    if (!this.previewModal?.list || this.previewModal.listIndex === undefined) return;
+    const nextIdx = this.previewModal.listIndex + delta;
+    if (nextIdx < 0 || nextIdx >= this.previewModal.list.length) return;
+    const nextItem = this.previewModal.list[nextIdx];
+    void this.openFneInvoicePreview(
+      nextItem,
+      this.previewModal.list,
+      this.previewModal.listLabel || 'Anomalie',
+    );
+  }
+
+  async openBankStatementPreview(stmt: any) {
+    this.revokePreviewBlob();
+    const hasFile = Boolean(stmt?.has_source_file);
+    const isCsv =
+      /\.csv$/i.test(String(stmt?.filename || '')) ||
+      String(stmt?.source_mime_type || '').toLowerCase().includes('csv');
+    this.previewModal = {
+      kind: 'bank',
+      item: stmt,
+      tab: hasFile ? 'document' : 'sheet',
+      loading: hasFile,
+      blobUrl: '',
+      safeUrl: null,
+      fileKind: hasFile ? (isCsv ? 'text' : 'pdf') : 'none',
+      textContent: '',
+    };
+    this.sync();
+
+    // Si le relevé n'a pas encore ses opérations chargées (clic depuis la liste), on les charge en parallèle pour la fiche
+    if (!Array.isArray(stmt?.operations) && !hasFile) {
+      this.previewModal.loading = true;
+      this.sync();
+      try {
+        const full = await this.vm.api(`accounting/bank/statements/${stmt.id}?opsPage=1&opsPageSize=25`);
+        if (this.previewModal && this.previewModal.item?.id === stmt.id && full) {
+          this.previewModal.item = full;
+        }
+      } catch {
+        // garde les métadonnées existantes
+      } finally {
+        if (this.previewModal && this.previewModal.item?.id === stmt.id) {
+          this.previewModal.loading = false;
+          this.sync();
+        }
+      }
+      return;
+    }
+
+    if (!hasFile) return;
+
+    try {
+      const blob = await this.vm.api(`accounting/bank/statements/${stmt.id}/file`);
+      if (!this.previewModal || this.previewModal.item?.id !== stmt.id) return;
+      if (blob instanceof Blob && blob.size > 0) {
+        if (isCsv || String(blob.type || '').toLowerCase().includes('text')) {
+          this.previewModal.fileKind = 'text';
+          this.previewModal.textContent = (await blob.text()).slice(0, 60000);
+        } else {
+          const pdfBlob = blob.type ? blob : new Blob([blob], { type: 'application/pdf' });
+          const url = URL.createObjectURL(pdfBlob);
+          this.previewModal.blobUrl = url;
+          this.previewModal.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(url);
+          this.previewModal.fileKind = 'pdf';
+        }
+      } else {
+        this.previewModal.fileKind = 'none';
+        this.previewModal.tab = 'sheet';
+      }
+    } catch {
+      if (this.previewModal && this.previewModal.item?.id === stmt.id) {
+        this.previewModal.fileKind = 'none';
+        this.previewModal.tab = 'sheet';
+      }
+    } finally {
+      if (this.previewModal && this.previewModal.item?.id === stmt.id) {
+        this.previewModal.loading = false;
+        this.sync();
+      }
+    }
+  }
+
+  switchPreviewTab(tab: 'document' | 'sheet') {
+    if (!this.previewModal) return;
+    this.previewModal.tab = tab;
+    this.sync();
+  }
+
+  async downloadPreviewSourceFile() {
+    if (!this.previewModal?.item?.id) return;
+    const { kind, item } = this.previewModal;
+    const path =
+      kind === 'fne'
+        ? `accounting/fne/invoices/${item.id}/file?download=1`
+        : kind === 'balance'
+          ? `accounting/balances/${item.id}/file?download=1`
+          : `accounting/bank/statements/${item.id}/file?download=1`;
+    try {
+      const blob = await this.vm.api(path);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        item.filename ||
+        (kind === 'fne'
+          ? `facture_${item.invoice_number || 'fne'}.pdf`
+          : kind === 'balance'
+            ? `balance_${item.dossier_name || 'comptes'}.pdf`
+            : `releve_bancaire.pdf`);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      this.error = e?.message || 'Téléchargement impossible.';
+      this.sync();
+    }
+  }
+
+  closePreviewModal() {
+    this.revokePreviewBlob();
+    this.previewModal = null;
+    this.sync();
+  }
+
+  /* =====================================================================
+   * 4. BALANCES DES COMPTES → SAGE 100 i7 & RÉVISION SYSCOHADA
+   * ===================================================================== */
+  async loadBalances(page = 1) {
+    this.balancesLoading = true;
+    this.sync();
+    try {
+      const res = await this.vm.api(`accounting/balances?page=${page}&pageSize=12`);
+      this.balances = res.items || [];
+      this.balancesTotal = res.total || 0;
+      this.balancesPage = res.page || page;
+      this.balancesLoaded = true;
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de charger les balances.';
+    } finally {
+      this.balancesLoading = false;
+      this.sync();
+    }
+  }
+
+  onBalanceDragOver(ev: DragEvent) {
+    ev.preventDefault();
+    this.balanceDragOver = true;
+  }
+
+  onBalanceDragLeave(ev: DragEvent) {
+    ev.preventDefault();
+    this.balanceDragOver = false;
+  }
+
+  onBalanceDrop(ev: DragEvent) {
+    ev.preventDefault();
+    this.balanceDragOver = false;
+    const f = ev.dataTransfer?.files?.[0];
+    if (f) {
+      this.selectedBalanceFile = f;
+      this.sync();
+    }
+  }
+
+  onBalanceFileSelected(ev: Event) {
+    const input = ev.target as HTMLInputElement;
+    const f = input.files?.[0] || null;
+    this.selectedBalanceFile = f;
+    input.value = '';
+    this.sync();
+  }
+
+  private applyDefaultBalanceSageOpts(bal: any) {
+    const mode = this.balanceSageOpts.mode || 'an';
+    this.balanceSageOpts.journal = mode === 'an' ? 'AN' : 'OD';
+    const pe = String(bal?.period_end || '');
+    if (mode === 'an' && /^\d{4}-\d{2}-\d{2}$/.test(pe)) {
+      const y = Number(pe.slice(0, 4));
+      this.balanceSageOpts.entryDate = pe.slice(5, 7) === '12' ? `${y + 1}-01-01` : pe;
+    } else if (/^\d{4}-\d{2}-\d{2}$/.test(pe)) {
+      this.balanceSageOpts.entryDate = pe;
+    } else {
+      this.balanceSageOpts.entryDate = new Date().toISOString().slice(0, 10);
+    }
+  }
+
+  onBalanceSageModeChange(mode: 'an' | 'soldes' | 'mouvements') {
+    this.balanceSageOpts.mode = mode;
+    this.applyDefaultBalanceSageOpts(this.selectedBalance);
+    this.sync();
+  }
+
+  async importBalance(ev?: Event) {
+    ev?.preventDefault();
+    if (!this.selectedBalanceFile) {
+      this.error = 'Sélectionnez ou déposez un fichier de balance (PDF, Excel ou CSV).';
+      this.sync();
+      return;
+    }
+    this.balanceImporting = true;
+    this.error = '';
+    this.notice = '';
+    this.sync();
+    try {
+      const fd = new FormData();
+      fd.append('file', this.selectedBalanceFile);
+      if (this.balanceDossierName.trim()) {
+        fd.append('dossier_name', this.balanceDossierName.trim());
+      }
+      const res = await this.vm.api('accounting/balances/import', 'POST', fd);
+      this.selectedBalanceFile = null;
+      this.balanceDossierName = '';
+      this.selectedBalance = res.balance;
+      this.balanceAccounts = res.accounts || [];
+      this.balanceAnalysis = res.analysis || null;
+      this.balanceView = 'accounts';
+      this.balanceClassFilter = 'all';
+      this.balanceSearch = '';
+      this.editingBalanceIdx = null;
+      this.applyDefaultBalanceSageOpts(res.balance);
+      this.notice = `✅ Balance « ${res.balance?.dossier_name} » importée (${this.balanceAccounts.length} comptes · ${res.balance?.is_balanced ? 'Équilibre vérifié 0 FCFA' : 'Déséquilibre à vérifier'}).`;
+      await this.loadBalances(1);
+    } catch (e: any) {
+      this.error = e?.message || 'Import de la balance impossible.';
+    } finally {
+      this.balanceImporting = false;
+      this.sync();
+    }
+  }
+
+  async openBalance(balanceId: string, view: 'accounts' | 'analysis' = 'accounts') {
+    this.busy = true;
+    this.error = '';
+    this.balanceView = view;
+    this.editingBalanceIdx = null;
+    this.sync();
+    try {
+      const res = await this.vm.api(`accounting/balances/${balanceId}`);
+      this.selectedBalance = res.balance;
+      this.balanceAccounts = res.accounts || [];
+      this.balanceAnalysis = res.analysis || null;
+      this.applyDefaultBalanceSageOpts(res.balance);
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible d’ouvrir cette balance.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  get filteredBalanceAccounts(): Array<{ row: any; index: number }> {
+    const q = this.balanceSearch.trim().toLowerCase();
+    const out: Array<{ row: any; index: number }> = [];
+    for (let i = 0; i < this.balanceAccounts.length; i++) {
+      const a = this.balanceAccounts[i];
+      if (this.balanceClassFilter !== 'all' && String(a.class_num) !== this.balanceClassFilter) {
+        continue;
+      }
+      if (this.balanceHideZero && !a.close_debit && !a.close_credit) {
+        continue;
+      }
+      if (
+        q &&
+        !String(a.account || '').toLowerCase().includes(q) &&
+        !String(a.label || '').toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      out.push({ row: a, index: i });
+    }
+    return out;
+  }
+
+  startEditBalanceRow(index: number, row: any) {
+    this.editingBalanceIdx = index;
+    this.draftBalanceRow = {
+      account: String(row.account || ''),
+      label: String(row.label || ''),
+      open_debit: Math.round(Number(row.open_debit) || 0),
+      open_credit: Math.round(Number(row.open_credit) || 0),
+      mov_debit: Math.round(Number(row.mov_debit) || 0),
+      mov_credit: Math.round(Number(row.mov_credit) || 0),
+      close_debit: Math.round(Number(row.close_debit) || 0),
+      close_credit: Math.round(Number(row.close_credit) || 0),
+    };
+    this.sync();
+  }
+
+  cancelEditBalanceRow() {
+    this.editingBalanceIdx = null;
+    this.sync();
+  }
+
+  async saveBalanceRow(index: number) {
+    if (!this.selectedBalance?.id) return;
+    this.savingBalanceRow = true;
+    this.error = '';
+    this.sync();
+    try {
+      const res = await this.vm.api(
+        `accounting/balances/${this.selectedBalance.id}/accounts/${index}`,
+        'PATCH',
+        this.draftBalanceRow,
+      );
+      this.selectedBalance = res.balance;
+      this.balanceAccounts = res.accounts || [];
+      this.balanceAnalysis = res.analysis || null;
+      this.editingBalanceIdx = null;
+      this.notice = res.balance?.is_balanced
+        ? 'Ligne mise à jour — Balance équilibrée à 0 FCFA ✓'
+        : 'Ligne mise à jour (vérifiez l’équilibre général de la balance).';
+      this.balances = this.balances.map((b) => (b.id === res.balance.id ? { ...b, ...res.balance } : b));
+    } catch (e: any) {
+      this.error = e?.message || 'Impossible de modifier cette ligne.';
+    } finally {
+      this.savingBalanceRow = false;
+      this.sync();
+    }
+  }
+
+  private buildBalanceExportQuery(format: 'sage' | 'csv' | 'balance_csv'): string {
+    const p = new URLSearchParams();
+    p.set('format', format);
+    p.set('mode', this.balanceSageOpts.mode || 'an');
+    if (this.balanceSageOpts.journal) p.set('journal', this.balanceSageOpts.journal);
+    if (this.balanceSageOpts.entryDate) p.set('entryDate', this.balanceSageOpts.entryDate);
+    p.set('accountLength', String(this.balanceSageOpts.accountLength || 0));
+    if (this.balanceSageOpts.resultProfitAccount) {
+      p.set('resultProfitAccount', this.balanceSageOpts.resultProfitAccount);
+    }
+    if (this.balanceSageOpts.resultLossAccount) {
+      p.set('resultLossAccount', this.balanceSageOpts.resultLossAccount);
+    }
+    return p.toString();
+  }
+
+  async exportBalance(bal: any, format: 'sage' | 'csv' | 'balance_csv') {
+    if (!bal?.id) return;
+    this.busy = true;
+    this.error = '';
+    this.sync();
+    try {
+      const qs = this.buildBalanceExportQuery(format);
+      const blob = await this.vm.api(`accounting/balances/${bal.id}/export?${qs}`);
+      const safeName = String(bal.dossier_name || 'balance')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const modeTag = (this.balanceSageOpts.mode || 'an').toUpperCase();
+      const filename =
+        format === 'sage'
+          ? `SAGE100i7_BALANCE_${modeTag}_${safeName}.txt`
+          : format === 'balance_csv'
+            ? `balance_extraite_${safeName}.csv`
+            : `ecritures_BALANCE_${modeTag}_${safeName}.csv`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      this.notice =
+        format === 'sage'
+          ? `✅ Export Sage 100 i7 (${modeTag}) généré : ${filename}`
+          : `✅ Export CSV téléchargé : ${filename}`;
+    } catch (e: any) {
+      this.error = e?.message || 'Export impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async downloadBalanceAnalysisPdf(bal: any) {
+    if (!bal?.id) return;
+    this.busy = true;
+    this.error = '';
+    this.sync();
+    try {
+      const blob = await this.vm.api(`accounting/balances/${bal.id}/analysis/pdf`);
+      const safeName = String(bal.dossier_name || 'balance')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Rapport_Revision_Balance_${safeName}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      this.error = e?.message || 'Génération du rapport PDF impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async deleteBalance(bal: any) {
+    if (!bal?.id) return;
+    if (!confirm(`Supprimer définitivement la balance « ${bal.dossier_name} » ?`)) return;
+    this.busy = true;
+    this.error = '';
+    this.sync();
+    try {
+      await this.vm.api(`accounting/balances/${bal.id}`, 'DELETE');
+      if (this.selectedBalance?.id === bal.id) {
+        this.selectedBalance = null;
+        this.balanceAccounts = [];
+        this.balanceAnalysis = null;
+      }
+      this.notice = `Balance « ${bal.dossier_name} » supprimée.`;
+      await this.loadBalances(this.balancesPage);
+    } catch (e: any) {
+      this.error = e?.message || 'Suppression impossible.';
+    } finally {
+      this.busy = false;
+      this.sync();
+    }
+  }
+
+  async openBalancePreview(bal: any) {
+    this.revokePreviewBlob();
+    const hasFile = Boolean(bal?.has_source_file);
+    const isText =
+      /\.(csv|txt|tsv)$/i.test(String(bal?.filename || '')) ||
+      String(bal?.source_mime_type || '').toLowerCase().includes('csv');
+    this.previewModal = {
+      kind: 'balance',
+      item: bal,
+      tab: hasFile ? 'document' : 'sheet',
+      loading: hasFile,
+      blobUrl: '',
+      safeUrl: null,
+      fileKind: hasFile ? (isText ? 'text' : 'pdf') : 'none',
+      textContent: '',
+    };
+    this.sync();
+    if (!hasFile) return;
+
+    try {
+      const blob = await this.vm.api(`accounting/balances/${bal.id}/file`);
+      if (!this.previewModal || this.previewModal.item?.id !== bal.id) return;
+      if (blob instanceof Blob && blob.size > 0) {
+        if (isText || String(blob.type || '').toLowerCase().includes('text')) {
+          this.previewModal.fileKind = 'text';
+          this.previewModal.textContent = (await blob.text()).slice(0, 60000);
+        } else {
+          const pdfBlob = blob.type ? blob : new Blob([blob], { type: 'application/pdf' });
+          const url = URL.createObjectURL(pdfBlob);
+          this.previewModal.blobUrl = url;
+          this.previewModal.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(url);
+          this.previewModal.fileKind = 'pdf';
+        }
+      } else {
+        this.previewModal.fileKind = 'none';
+        this.previewModal.tab = 'sheet';
+      }
+    } catch {
+      if (this.previewModal && this.previewModal.item?.id === bal.id) {
+        this.previewModal.fileKind = 'none';
+        this.previewModal.tab = 'sheet';
+      }
+    } finally {
+      if (this.previewModal && this.previewModal.item?.id === bal.id) {
+        this.previewModal.loading = false;
+        this.sync();
+      }
     }
   }
 }

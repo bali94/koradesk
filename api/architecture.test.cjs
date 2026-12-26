@@ -25,6 +25,7 @@ const { isAllowedCorsOrigin } = require('../api-dist/src/bootstrap');
 const {
   parseFneInvoiceText,
   parseFneUploadedFile,
+  normalizeFneInvoiceAmounts,
   computeFneBatchAnalysis,
   buildFneAnalysisPdf,
   computeBankStatementAnalysis,
@@ -211,6 +212,77 @@ TVA normal - TVA sur HT 18,00% - A309 32218%55 678`;
   const bank = parseBankStatementText(bankSample, 4, 'baci.pdf');
   assert.equal(bank.pages_expected, 9);
   assert.ok(bank.missing_pages.includes(5));
+
+  const corisSample = `CORIS BANK INTERNATIONAL COTE D'IVOIRE
+RELEVE DE COMPTE
+TITULAIRE DU COMPTE: ETABLISSEMENT MIR
+COMPTES COURANTS No: 02990724101 - 22
+Extrait de compte en XOF du 01/05/2022 au 29/09/2022
+Date\tDescription\tDate val.\tDébit\tCrédit\tSolde
+Solde précédent\t1.123 232 163
+02/05/2022 | RETRAIT CHEQ 3655290 KONE\t02/05/2022\t200 000 000\t923 232 163
+03/05/2022 | TRANSFERT EN DEVISE 20220503\t03/05/2022\t30 000 000\t893 232 163
+19/05/2022 | RCL22002323\t20/05/2022\t100 000 000\t993 232 163
+Total des mouvements\t230 000 000\t100 000 000
+Solde au : 29/09/2022\t993 232 163
+1 / 2
+2 / 2`;
+  const coris = parseBankStatementText(corisSample, 2, 'CORIS-RELEVES_2022-1.pdf');
+  assert.equal(coris.bank_name, 'Coris Bank International CI');
+  assert.equal(coris.client_name, 'ETABLISSEMENT MIR');
+  assert.equal(coris.account_number, '02990724101-22');
+  assert.equal(coris.operations.length, 3);
+  assert.equal(coris.operations[0].description, 'RETRAIT CHEQ 3655290 KONE');
+  assert.equal(coris.total_debit, 230000000);
+  assert.equal(coris.total_credit, 100000000);
+  assert.equal(coris.closing_balance, 993232163);
+  assert.equal(coris.missing_pages.length, 0);
+
+  // Sage 100 i7 balance guarantee across all tricky FNE invoice shapes
+  const sageCases = [
+    { total_ht: 100000, total_tva: 18000, other_taxes: 500, total_ttc: 118500 }, // timbre/autres taxes
+    { total_ht: 123456, total_tva: 22222, other_taxes: 0, total_ttc: 145679 },   // 1 FCFA rounding gap
+    { total_ht: 0, total_tva: 0, other_taxes: 0, total_ttc: 50000 },             // missing HT
+    { total_ht: 150000, total_tva: 25200, other_taxes: 0, total_ttc: 165200 },   // discount after HT
+    { total_ht: -50000, total_tva: -9000, other_taxes: 0, total_ttc: -59000 },   // credit note (avoir)
+    { total_ht: 100000, total_tva: 18000, other_taxes: 0, total_ttc: 0 },        // missing TTC
+  ];
+  for (const c of sageCases) {
+    const n = normalizeFneInvoiceAmounts(c);
+    assert.ok(n.ttc > 0);
+    assert.ok(n.ht >= 0 && n.tva >= 0 && n.otherTaxes >= 0);
+    assert.equal(n.ht + n.tva + n.otherTaxes, n.ttc);
+  }
+  assert.equal(normalizeFneInvoiceAmounts(sageCases[0]).otherTaxes, 500);
+  assert.equal(normalizeFneInvoiceAmounts(sageCases[4]).isCreditNote, true);
+  assert.equal(normalizeFneInvoiceAmounts({ total_ht: 0, total_tva: 0, total_ttc: 0 }).ttc, 0);
+
+  // Real SIPRO-CHIM FNE invoice with REMISE + TOTAL HT APRÈS REMISE
+  const siproSample = `SOCIETE INDUSTRIELLE DE PRODUITS CHIMIQUES
+NCC : 9907874D
+Date et heure : 21/10/2026 10:04:14
+Mode de paiement : Chèque
+Facture de vente Nº 9907874D26000029894
+Client
+Nom : DISMA-CI
+NCC : 0601425B
+Réf Désignation P.U HT Qté Unité Taxes (%) Rem. (%) Montant HT
+DPMN2970 LESSIVE MACHINE NIL 2,970KG 5 932 8 Unité(s)TVA (18) 0 47 458
+TOTAL HT 6 465 659
+REMISE 193 970
+TOTAL HT APRÈS REMISE 6 271 689
+TVA 1 128 904
+TOTAL TTC 7 400 593
+AUTRES TAXES 0
+TOTAL A PAYER 7 400 593
+RESUME DE LA FACTURE
+TVA normal - TVA sur HT 18,00% - A 6 271 689 18% 1 128 904`;
+  const siproParsed = parseFneInvoiceText(siproSample, 'sipro.pdf', '0601425B');
+  assert.equal(siproParsed.total_ht, 6271689);
+  assert.equal(siproParsed.total_tva, 1128904);
+  assert.equal(siproParsed.total_ttc, 7400593);
+  assert.equal(siproParsed.arithmetic_ok, true);
+  assert.equal(siproParsed.is_asset_alert, false);
 
   assert.equal(
     numberToFrenchWords(4850000),

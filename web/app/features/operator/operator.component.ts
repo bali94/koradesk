@@ -1,6 +1,14 @@
-import { Component, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, inject } from '@angular/core';
 import { WorkspaceState } from '../../workspace/workspace.state';
-import { OperatorOrganisation } from '../../workspace/workspace.models';
+import {
+  ORG_MODULES_CATALOG,
+  OperatorOrganisation,
+  OrgModuleKey,
+} from '../../workspace/workspace.models';
+
+const ALL_MODULE_KEYS: OrgModuleKey[] = ORG_MODULES_CATALOG.map((m) => m.key);
+const CABINET_PURE_KEYS: OrgModuleKey[] = ['cabinet', 'dossiers', 'audit'];
+const CABINET_TEAM_KEYS: OrgModuleKey[] = ['cabinet', 'dossiers', 'chat', 'audit'];
 
 @Component({
   selector: 'kora-operator-page',
@@ -9,19 +17,84 @@ import { OperatorOrganisation } from '../../workspace/workspace.models';
 })
 export class OperatorComponent {
   readonly vm = inject(WorkspaceState);
+  private readonly cdr = inject(ChangeDetectorRef);
+  readonly modulesCatalog = ORG_MODULES_CATALOG;
 
   searchQuery = '';
   page = 1;
   readonly pageSize = 15;
   useExistingAdmin = false;
+  createModules: OrgModuleKey[] = ['dashboard', 'dossiers', 'tickets', 'projects', 'reviews', 'chat', 'audit'];
   editingId: string | null = null;
   savingId: string | null = null;
 
   editName = '';
   editPlan = 'essential';
   editStatus = 'active';
+  initialEditStatus = 'active';
   editPaidThrough = '';
+  initialEditPaidThrough = '';
   editReason = '';
+  editModules: OrgModuleKey[] = [];
+
+  defaultModulesForSector(sector?: string): OrgModuleKey[] {
+    return sector === 'accounting'
+      ? [...ALL_MODULE_KEYS]
+      : ALL_MODULE_KEYS.filter((k) => k !== 'cabinet');
+  }
+
+  effectiveModules(org: OperatorOrganisation): OrgModuleKey[] {
+    if (Array.isArray(org.enabled_modules)) {
+      return org.enabled_modules.filter((k): k is OrgModuleKey =>
+        ALL_MODULE_KEYS.includes(k as OrgModuleKey),
+      );
+    }
+    return this.defaultModulesForSector(org.sector);
+  }
+
+  moduleShortLabel(key: string): string {
+    return ORG_MODULES_CATALOG.find((m) => m.key === key)?.short ?? key;
+  }
+
+  onCreateSectorChange(sector: string) {
+    if (sector === 'accounting') {
+      this.createModules = [...CABINET_PURE_KEYS];
+    } else {
+      this.createModules = this.defaultModulesForSector(sector);
+    }
+  }
+
+  toggleCreateModule(key: OrgModuleKey, checked: boolean) {
+    this.createModules = checked
+      ? Array.from(new Set([...this.createModules, key]))
+      : this.createModules.filter((k) => k !== key);
+  }
+
+  applyCreatePreset(preset: 'cabinet_pure' | 'cabinet_team' | 'all') {
+    this.createModules =
+      preset === 'cabinet_pure'
+        ? [...CABINET_PURE_KEYS]
+        : preset === 'cabinet_team'
+          ? [...CABINET_TEAM_KEYS]
+          : [...ALL_MODULE_KEYS];
+  }
+
+  toggleEditModule(key: OrgModuleKey, checked: boolean) {
+    this.editModules = checked
+      ? Array.from(new Set([...this.editModules, key]))
+      : this.editModules.filter((k) => k !== key);
+    this.cdr.detectChanges();
+  }
+
+  applyEditPreset(preset: 'cabinet_pure' | 'cabinet_team' | 'all') {
+    this.editModules =
+      preset === 'cabinet_pure'
+        ? [...CABINET_PURE_KEYS]
+        : preset === 'cabinet_team'
+          ? [...CABINET_TEAM_KEYS]
+          : [...ALL_MODULE_KEYS];
+    this.cdr.detectChanges();
+  }
 
   get filteredOrgs(): OperatorOrganisation[] {
     const q = this.searchQuery.trim().toLowerCase();
@@ -120,17 +193,22 @@ export class OperatorComponent {
     this.editName = org.name;
     this.editPlan = org.plan;
     this.editStatus = org.status;
+    this.initialEditStatus = org.status;
     this.editPaidThrough = org.paid_through
       ? org.paid_through.slice(0, 10)
       : org.trial_ends_at
         ? org.trial_ends_at.slice(0, 10)
         : '';
+    this.initialEditPaidThrough = this.editPaidThrough;
     this.editReason = '';
+    this.editModules = [...this.effectiveModules(org)];
+    this.cdr.detectChanges();
   }
 
   cancelEdit() {
     this.editingId = null;
     this.savingId = null;
+    this.cdr.detectChanges();
   }
 
   async saveEdit(org: OperatorOrganisation) {
@@ -139,26 +217,52 @@ export class OperatorComponent {
       return;
     }
     this.savingId = org.id;
+    this.cdr.detectChanges();
     await this.vm.run(async () => {
       try {
         const payload: any = {
           name: this.editName.trim(),
           plan: this.editPlan,
-          status: this.editStatus,
-          reason: this.editReason.trim() || 'Modification administrative en ligne',
+          enabledModules: this.editModules,
+          reason: this.editReason.trim() || 'Modification administrative et modules en ligne',
         };
-        if (this.editPaidThrough) {
+        if (this.editStatus !== this.initialEditStatus) {
+          payload.status = this.editStatus;
+        }
+        if (this.editPaidThrough && this.editPaidThrough !== this.initialEditPaidThrough) {
           payload.paidThrough = this.editPaidThrough + 'T23:59:59.000Z';
         }
         await this.vm.api('operator/organisations/' + org.id + '/subscription', 'PATCH', payload);
         this.vm.operatorOrgs = await this.vm.api('operator/organisations');
+        this.vm.orgs = await this.vm.api('auth/organisations');
         if (org.id === this.vm.orgId) {
           this.vm.subscription = await this.vm.api('billing');
         }
-        this.vm.message = `Organisation « ${this.editName} » enregistrée avec succès.`;
+        this.vm.message = `Organisation « ${this.editName} » enregistrée (${this.editModules.length} module(s) actif(s)).`;
         this.editingId = null;
       } finally {
         this.savingId = null;
+        this.cdr.detectChanges();
+      }
+    });
+  }
+
+  async saveModulesOnly(org: OperatorOrganisation) {
+    this.savingId = org.id;
+    this.cdr.detectChanges();
+    await this.vm.run(async () => {
+      try {
+        await this.vm.api('operator/organisations/' + org.id + '/subscription', 'PATCH', {
+          enabledModules: this.editModules,
+          reason: this.editReason.trim() || 'Mise à jour des modules activés',
+        });
+        this.vm.operatorOrgs = await this.vm.api('operator/organisations');
+        this.vm.orgs = await this.vm.api('auth/organisations');
+        this.vm.message = `Modules enregistrés pour « ${org.name} » (${this.editModules.length} module(s) actif(s)).`;
+        this.editingId = null;
+      } finally {
+        this.savingId = null;
+        this.cdr.detectChanges();
       }
     });
   }
@@ -205,6 +309,7 @@ export class OperatorComponent {
         plan: fields.get('plan'),
         status: fields.get('status'),
         existingAdmin,
+        enabledModules: this.createModules,
       };
       if (!existingAdmin) {
         payload['name'] = fields.get('name');
@@ -213,6 +318,7 @@ export class OperatorComponent {
       await this.vm.api('operator/organisations', 'POST', payload);
       form.reset();
       this.useExistingAdmin = false;
+      this.createModules = this.defaultModulesForSector('general');
       this.vm.operatorOrgs = await this.vm.api('operator/organisations');
       this.vm.message = existingAdmin
         ? 'Nouvelle organisation créée et rattachée au dirigeant existant. Il peut la sélectionner depuis sa barre latérale.'

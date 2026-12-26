@@ -8,4 +8,5 @@ export interface CreateOrganisationDto {
   existingAdmin?: boolean;
   plan?: string;
   status?: string;
+  enabledModules?: string[];
 }

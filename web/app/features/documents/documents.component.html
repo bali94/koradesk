@@ -309,6 +309,20 @@
             }
           </h4>
 
+          @if (vm.isAccountingOrg && !editingFolderId && existingClientProfiles.length) {
+            <label style="margin-bottom: 10px;">
+              <span>🔗 Relier / compléter un profil client déjà créé dans Cabinet (optionnel)</span>
+              <select (change)="pickExistingClientProfile($any($event.target).value)">
+                <option value="">— Nouveau client (créera automatiquement aussi son profil dans Cabinet) —</option>
+                @for (p of existingClientProfiles; track p.id) {
+                  <option [value]="p.id">
+                    {{ p.client_name }} ({{ p.legal_form }}){{ p.client_ncc ? ' · NCC ' + p.client_ncc : '' }}{{ p.folder_id ? ' — dossier déjà lié' : '' }}
+                  </option>
+                }
+              </select>
+            </label>
+          }
+
           <div class="form-grid">
             <label>
               <span>{{ vm.isAccountingOrg && !editingFolderId ? 'Nom du client / Société *' : 'Nom du dossier *' }}</span>
@@ -517,13 +531,29 @@
                   </td>
                 }
                 <td>
-                  <strong>{{ folderIcon(f.folder_kind) }} {{ f.name }}</strong>
-                  @if (f.client_name && f.client_name !== f.name) {
-                    <span class="tag" style="margin-left: 6px;">{{ f.client_name }}</span>
-                  }
-                  @if (f.description) {
-                    <div class="muted" style="font-size: 12px; margin-top: 2px;">{{ f.description }}</div>
-                  }
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    @if (f.client_logo_url) {
+                      <img [src]="f.client_logo_url" [alt]="f.name" style="width: 30px; height: 30px; object-fit: contain; border: 1px solid #e2e8f0; border-radius: 6px; padding: 2px; background: #fff; flex-shrink: 0;" />
+                    }
+                    <div>
+                      <strong>{{ folderIcon(f.folder_kind) }} {{ f.name }}</strong>
+                      @if (f.client_profile_id) {
+                        <span class="status-badge green" style="margin-left: 6px; font-size: 11px;">🔗 Profil Cabinet</span>
+                      }
+                      @if (f.client_name && f.client_name !== f.name) {
+                        <span class="tag" style="margin-left: 6px;">{{ f.client_name }}</span>
+                      }
+                      @if (f.client_ncc || f.client_director_name || f.description) {
+                        <div class="muted" style="font-size: 12px; margin-top: 2px;">
+                          @if (f.client_ncc) { <span>NCC : {{ f.client_ncc }}</span> }
+                          @if (f.client_ncc && f.client_director_name) { <span> · </span> }
+                          @if (f.client_director_name) { <span>{{ f.client_director_name }}</span> }
+                          @if ((f.client_ncc || f.client_director_name) && f.description) { <span> · </span> }
+                          @if (f.description) { <span>{{ f.description }}</span> }
+                        </div>
+                      }
+                    </div>
+                  </div>
                 </td>
                 <td>
                   @if (f.access_scope === 'restricted') {
@@ -720,7 +750,7 @@
               }
             </button>
           }
-          @if (!activeFolder.parent_id && canEditActiveFolder && (vm.isAccountingOrg || activeSubfolders.length > 0)) {
+          @if (!isHistorySubfolder && canEditActiveFolder) {
             <button
               type="button"
               class="btn small dark"
@@ -742,7 +772,7 @@
       }
 
       <!-- Formulaire rapide d'ajout de sous-dossier -->
-      @if (showSubfolderForm && !activeFolder.parent_id) {
+      @if (showSubfolderForm && !isHistorySubfolder) {
         <form class="new-post-form" (submit)="createSubfolderInActive($event)" style="margin-bottom: 14px;">
           <div class="form-grid">
             <label>
@@ -774,8 +804,8 @@
         </form>
       }
 
-      <!-- Grille des sous-dossiers du client -->
-      @if (!activeFolder.parent_id && activeSubfolders.length > 0) {
+      <!-- Grille des sous-dossiers -->
+      @if (!isHistorySubfolder && activeSubfolders.length > 0) {
         <div class="subfolder-section">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
             <div class="subfolder-section-title" style="margin: 0;">

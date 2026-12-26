@@ -189,6 +189,16 @@ export class AccountingController {
     return this.service.importFneInvoices(req, body, files);
   }
 
+  @Get('fne/invoices/:id/file')
+  async getFneInvoiceFile(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query('download') download: string,
+    @Res() res: any,
+  ) {
+    return this.service.getFneInvoiceFile(req, id, res, download === '1');
+  }
+
   @Patch('fne/invoices/:id')
   async updateFneInvoice(
     @Req() req: TenantRequest,
@@ -235,6 +245,15 @@ export class AccountingController {
     @Res() res: any,
   ) {
     return this.service.downloadFneBatchAnalysisPdf(req, id, query, res);
+  }
+
+  @Get('fne/batches/:id/anomalies/pdf')
+  async downloadFneBatchAnomaliesPdf(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Res() res: any,
+  ) {
+    return this.service.downloadFneBatchAnomaliesPdf(req, id, res);
   }
 
   @Get('fne/batches/:id/export')
@@ -287,6 +306,16 @@ export class AccountingController {
     @Query() query: any,
   ) {
     return this.service.getBankStatement(req, id, query);
+  }
+
+  @Get('bank/statements/:id/file')
+  async getBankStatementFile(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query('download') download: string,
+    @Res() res: any,
+  ) {
+    return this.service.getBankStatementFile(req, id, res, download === '1');
   }
 
   @Post('bank/import')
@@ -378,5 +407,105 @@ export class AccountingController {
     @Body() body: any,
   ) {
     return this.service.importBankFromDocument(req, docId, body);
+  }
+
+  /* --- 4. Balances des Comptes → Sage 100 i7 & Révision SYSCOHADA --- */
+  @Get('balances')
+  async listBalances(@Req() req: TenantRequest, @Query() query: any) {
+    return this.service.listBalances(req, query);
+  }
+
+  @Get('balances/:id')
+  async getBalance(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.getBalance(req, id);
+  }
+
+  @Get('balances/:id/file')
+  async getBalanceFile(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query('download') download: string,
+    @Res() res: any,
+  ) {
+    return this.service.getBalanceFile(req, id, res, download === '1');
+  }
+
+  @Post('balances/import')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 15728640,
+        files: 1,
+      },
+    }),
+  )
+  async importBalance(
+    @Req() req: TenantRequest,
+    @Body() body: any,
+    @UploadedFile() file: any,
+  ) {
+    return this.service.importBalance(req, body, file);
+  }
+
+  @Post('balances/import-from-document/:docId')
+  async importBalanceFromDocument(
+    @Req() req: TenantRequest,
+    @Param('docId') docId: string,
+    @Body() body: any,
+  ) {
+    return this.service.importBalanceFromDocument(req, docId, body);
+  }
+
+  @Patch('balances/:id/accounts/:index')
+  async updateBalanceAccount(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Param('index') index: string,
+    @Body() body: any,
+  ) {
+    return this.service.updateBalanceAccount(req, id, index, body);
+  }
+
+  @Post('balances/bulk-delete')
+  async bulkDeleteBalances(@Req() req: TenantRequest, @Body() body: any) {
+    return this.service.bulkDeleteBalances(req, body?.ids);
+  }
+
+  @Delete('balances/:id')
+  async deleteBalance(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.deleteBalance(req, id);
+  }
+
+  @Get('balances/:id/analysis')
+  async getBalanceAnalysis(@Req() req: TenantRequest, @Param('id') id: string) {
+    return this.service.getBalanceAnalysis(req, id);
+  }
+
+  @Get('balances/:id/analysis/pdf')
+  async downloadBalanceAnalysisPdf(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Res() res: any,
+  ) {
+    return this.service.downloadBalanceAnalysisPdf(req, id, res);
+  }
+
+  @Get('balances/:id/export')
+  async exportBalance(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Query() query: any,
+    @Res() res: any,
+  ) {
+    return this.service.exportBalance(req, id, query?.format || 'sage', res, query);
+  }
+
+  @Post('balances/:id/save-to-folder')
+  async saveBalanceToFolder(
+    @Req() req: TenantRequest,
+    @Param('id') id: string,
+    @Body() body: any,
+  ) {
+    return this.service.saveBalanceToFolder(req, id, body);
   }
 }
